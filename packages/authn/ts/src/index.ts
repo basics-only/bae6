@@ -1,11 +1,32 @@
 import {
+  type Bae6TokenClaims,
   type ClientOptions,
   type Principal,
   parseJson,
   Transport,
 } from "@bae6/sdk-core";
+import {
+  checkSignature,
+  claimsOf,
+  decode,
+  InvalidToken,
+  type Jwk,
+  keyFromJwk,
+} from "./authenticate.js";
 
 export type AuthnOptions = ClientOptions;
+
+const BEARER = /^Bearer ([\x21-\x7e]{1,4096})$/;
+const TOKEN_TYPE = "bae6+jwt";
+const MAX_JWKS_KEYS = 20;
+const JWKS_MAX_AGE_MS = 10 * 60_000;
+const JWKS_COOLDOWN_MS = 30_000;
+const JWKS_MAX_STALE_MS = 60 * 60_000;
+
+/** A fetch `Request` (or anything with `Headers`) or a `node:http` request. */
+export interface IncomingRequest {
+  headers: Headers | Record<string, string | string[] | undefined>;
+}
 
 const SUBJECT_TYPES = {
   session: "urn:bae6:params:oauth:token-type:session",
@@ -87,6 +108,9 @@ const isPrincipal = (v: unknown): v is Json =>
   PRINCIPAL_TYPES.has(v.type as string) &&
   PRINCIPAL_STATUSES.has(v.status as string);
 
+const refused = (code: "unauthenticated" | "invalid_token") =>
+  new AuthnAuthError(401, code, `authn token refused (${code})`);
+
 const invalidResponse = () =>
   new AuthnApiError(
     200,
@@ -96,6 +120,10 @@ const invalidResponse = () =>
 
 export class Authn {
   readonly #http: Transport;
+  #keys = new Map<string, Jwk>();
+  #fetchedAt = 0;
+  #nextRefresh = 0;
+  #loading: Promise<void> | undefined;
 
   constructor(options: AuthnOptions) {
     this.#http = new Transport(options, {
@@ -110,6 +138,70 @@ export class Authn {
         api: httpError,
       },
     });
+  }
+
+  /**
+   * Verifies the request's bae6 bearer token locally against authn's JWKS and returns its
+   * claims; authn is called only to load or refresh keys, never per request. Throws
+   * AuthnAuthError (401) for a missing or invalid token. Keys are cached for 10 minutes and
+   * an unknown `kid` refetches at most every 30 s; if authn is unreachable, cached keys keep
+   * working for up to an hour.
+   */
+  async authenticate(
+    request: IncomingRequest,
+    expected: { issuer: string; audience: string },
+  ): Promise<Bae6TokenClaims> {
+    const header =
+      request.headers instanceof Headers
+        ? request.headers.get("authorization")
+        : request.headers.authorization;
+    const token = BEARER.exec(typeof header === "string" ? header : "")?.[1];
+    if (!token) throw refused("unauthenticated");
+    try {
+      const decoded = decode(token);
+      const kid = decoded.header.kid;
+      if (decoded.header.typ !== TOKEN_TYPE || typeof kid !== "string")
+        throw new InvalidToken("bad header");
+      const jwk = await this.#keyFor(kid);
+      if (!jwk || decoded.header.alg !== jwk.alg)
+        throw new InvalidToken("unknown key");
+      checkSignature(decoded, jwk);
+      return claimsOf(decoded.payload, expected);
+    } catch (err) {
+      if (err instanceof InvalidToken) throw refused("invalid_token");
+      throw err;
+    }
+  }
+
+  async #keyFor(kid: string): Promise<Jwk | undefined> {
+    const now = Date.now();
+    const unknown = !this.#keys.has(kid);
+    if (unknown || now - this.#fetchedAt > JWKS_MAX_AGE_MS) {
+      if (!this.#loading && now >= this.#nextRefresh) {
+        this.#nextRefresh = now + JWKS_COOLDOWN_MS;
+        this.#loading = this.#refreshKeys().finally(() => {
+          this.#loading = undefined;
+        });
+      }
+      try {
+        await this.#loading;
+      } catch (err) {
+        if (unknown || now - this.#fetchedAt > JWKS_MAX_STALE_MS) throw err;
+      }
+    }
+    return this.#keys.get(kid);
+  }
+
+  async #refreshKeys(): Promise<void> {
+    const body = await this.#http.json("GET", "/.well-known/jwks.json");
+    if (!isObject(body) || !Array.isArray(body.keys)) throw invalidResponse();
+    const keys = new Map<string, Jwk>();
+    for (const raw of body.keys.slice(0, MAX_JWKS_KEYS)) {
+      const jwk = keyFromJwk(raw);
+      if (jwk) keys.set(jwk.kid, jwk);
+    }
+    this.#keys = keys;
+    this.#fetchedAt = Date.now();
   }
 
   async exchangeToken(input: {
