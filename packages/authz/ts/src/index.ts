@@ -144,6 +144,13 @@ function itemDecision(status: string | undefined): ItemDecision {
   return { allowed: false, status: "deny" };
 }
 
+const MAX_TENANT_BATCH = 50;
+const TENANT_BATCH_CONCURRENCY = 10;
+
+const isUndecided = (error: unknown) =>
+  error instanceof AuthzTransportError ||
+  (error instanceof AuthzApiError && error.status >= 500 && error.status < 600);
+
 export class Authz {
   readonly #http: Transport;
   readonly #application: string;
@@ -315,6 +322,44 @@ export class Authz {
     if (!isObject(parsed) || typeof parsed.allowed !== "boolean")
       throw invalidResponse();
     return parsed.allowed;
+  }
+
+  /**
+   * `tenantCheck` for 1 to 50 resources, at most 10 in flight; results are in input order.
+   * An item authz cannot decide (5xx, timeout, unreachable) is `indeterminate`, never
+   * allowed. Anything that means the credential or response is wrong throws instead.
+   */
+  async batch(
+    resources: readonly { resourceType: string; resourceId: string }[],
+  ): Promise<ItemDecision[]> {
+    if (resources.length < 1 || resources.length > MAX_TENANT_BATCH) {
+      throw new RangeError(
+        `batch takes 1 to ${MAX_TENANT_BATCH} resources, got ${resources.length}`,
+      );
+    }
+    const results: ItemDecision[] = [];
+    const queue = resources.entries();
+    let failed: { error: unknown } | undefined;
+    const worker = async () => {
+      for (const [i, resource] of queue) {
+        if (failed) return;
+        try {
+          const allowed = await this.tenantCheck(resource);
+          results[i] = { allowed, status: allowed ? "allow" : "deny" };
+        } catch (error) {
+          if (!isUndecided(error)) failed ??= { error };
+          results[i] = { allowed: false, status: "indeterminate" };
+        }
+      }
+    };
+    await Promise.all(
+      Array.from(
+        { length: Math.min(TENANT_BATCH_CONCURRENCY, resources.length) },
+        worker,
+      ),
+    );
+    if (failed) throw failed.error;
+    return results;
   }
 
   async tenantCheckWithContext(input: {

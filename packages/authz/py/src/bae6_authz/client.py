@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 from types import TracebackType
@@ -73,6 +74,12 @@ class Check:
     resource: str
 
 
+@dataclass(frozen=True)
+class TenantResource:
+    resource_type: str
+    resource_id: str
+
+
 Consistency = Literal["minimize_latency", "higher_consistency"]
 
 
@@ -143,6 +150,16 @@ def _item_decision(status: str | None) -> ItemDecision:
     if status is None or status == "indeterminate":
         return ItemDecision(False, "indeterminate")
     return ItemDecision(False, "deny")
+
+
+_MAX_TENANT_BATCH = 50
+_TENANT_BATCH_CONCURRENCY = 10
+
+
+def _undecided(error: AuthzError) -> bool:
+    return isinstance(error, AuthzTransportError) or (
+        isinstance(error, AuthzApiError) and 500 <= error.status < 600
+    )
 
 
 _ERRORS = Errors(
@@ -342,6 +359,41 @@ class Authz:
         if not isinstance(allowed, bool):
             raise _invalid_response()
         return allowed
+
+    async def batch(self, resources: Sequence[TenantResource]) -> list[ItemDecision]:
+        """`tenant_check` for 1 to 50 resources, at most 10 in flight; results are in input order.
+
+        An item authz cannot decide (5xx, timeout, unreachable) is `indeterminate`, never
+        allowed. Anything that means the credential or response is wrong raises instead.
+        """
+        if not 1 <= len(resources) <= _MAX_TENANT_BATCH:
+            raise ValueError(
+                f"batch takes 1 to {_MAX_TENANT_BATCH} resources, got {len(resources)}"
+            )
+        results: list[ItemDecision] = [ItemDecision(False, "indeterminate")] * len(resources)
+        queue = iter(enumerate(resources))
+        failed: list[AuthzError] = []
+
+        async def worker() -> None:
+            for i, resource in queue:
+                if failed:
+                    return
+                try:
+                    allowed = await self.tenant_check(
+                        resource_type=resource.resource_type, resource_id=resource.resource_id
+                    )
+                except AuthzError as error:
+                    if not _undecided(error):
+                        failed.append(error)
+                else:
+                    results[i] = ItemDecision(allowed, "allow" if allowed else "deny")
+
+        await asyncio.gather(
+            *(worker() for _ in range(min(_TENANT_BATCH_CONCURRENCY, len(resources))))
+        )
+        if failed:
+            raise failed[0]
+        return results
 
     async def tenant_check_with_context(
         self, *, resource_type: str, resource_id: str
