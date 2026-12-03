@@ -16,6 +16,7 @@ const tenantAdmin: Principal = {
 const workload: Principal = { ...tenantAdmin, scopes: ["check"] };
 let who: Principal = tenantAdmin;
 let calls: unknown[][] = [];
+let lastContext: unknown;
 let server: ReturnType<typeof createApp>;
 let base: string;
 
@@ -49,7 +50,9 @@ before(async () => {
         type: string,
         id: string,
         delegation?: unknown,
+        context?: unknown,
       ) => {
+        lastContext = context;
         calls.push([
           organization,
           subject,
@@ -188,6 +191,34 @@ test("a check returns the token's execution context with this request's ID, or r
   const refused = await ask("req-3");
   assert.equal(refused.status, 403);
   assert.equal((await refused.json()).code, "execution_context_unavailable");
+});
+
+test("a decision is handed the verified execution context and request id, and none when the token has no context", async () => {
+  const context = {
+    tenantId: "acme",
+    orgPath: ["acme"],
+    principalId: ALICE,
+    principalType: "user",
+    actorId: ALICE,
+  };
+  const headers = { authorization: "Bearer x", "x-request-id": "req-ev" };
+  who = { ...tenantAdmin, executionContext: context };
+  await fetch(`${base}/v1/tenant/check`, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ resourceType: "model", resourceId: "yes" }),
+  });
+  assert.deepEqual(lastContext, { ...context, requestId: "req-ev" });
+  lastContext = "unset";
+  await fetch(`${base}/v1/tenant/ext-authz`, {
+    headers: { ...headers, "bae6-resource": "model:yes" },
+  });
+  assert.deepEqual(lastContext, { ...context, requestId: "req-ev" });
+  who = tenantAdmin;
+  await fetch(`${base}/v1/tenant/ext-authz`, {
+    headers: { ...headers, "bae6-resource": "model:yes" },
+  });
+  assert.equal(lastContext, undefined);
 });
 
 test("a check refuses missing scope, bad requests and wrong methods, and reports an outage as 503", async () => {

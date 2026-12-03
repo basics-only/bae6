@@ -29,6 +29,8 @@ import {
   LIST_OBJECTS_MAX_RESULTS,
 } from "./checks/service.js";
 import { migrate } from "./db/migrate.js";
+import { createEventOutbox } from "./events/outbox.js";
+import { httpSink } from "./events/sink.js";
 import { readiness } from "./health.js";
 import { HttpError } from "./http.js";
 import { setupObservability } from "./observability.js";
@@ -188,6 +190,42 @@ const modelsHandler = modelRoutes(
 );
 const bindingsHandler = workloadRoutes(bindings);
 const providersHandler = providerRoutes(createProviderService({ pool }));
+const eventSinkUrl = process.env.BAE6_EVENT_SINK_URL;
+// Its own pool, so event writes and delivery can never starve request handlers of connections.
+const eventPool =
+  tenantMode && eventSinkUrl
+    ? new pg.Pool({
+        connectionString: required("BAE6_DATABASE_URL"),
+        max: 3,
+        connectionTimeoutMillis: 5000,
+      })
+    : undefined;
+eventPool?.on("error", () =>
+  console.error(JSON.stringify({ msg: "event pool error" })),
+);
+const eventToken = process.env.BAE6_EVENT_SINK_TOKEN_FILE
+  ? readFileSync(process.env.BAE6_EVENT_SINK_TOKEN_FILE, "utf8").trim()
+  : undefined;
+if (eventToken === "") {
+  throw new Error("BAE6_EVENT_SINK_TOKEN_FILE is empty");
+}
+const eventOutbox =
+  eventPool && eventSinkUrl
+    ? createEventOutbox({
+        pool: eventPool,
+        sink: httpSink({
+          url: eventSinkUrl,
+          ...(eventToken && { token: eventToken }),
+        }),
+      })
+    : undefined;
+if (tenantMode && !eventOutbox) {
+  console.log(
+    JSON.stringify({
+      msg: "authorization events off: BAE6_EVENT_SINK_URL unset",
+    }),
+  );
+}
 const tenantService = tenantMode
   ? (() => {
       const client = tenantClient({
@@ -207,6 +245,12 @@ const tenantService = tenantMode
         client,
         organization: tenantOrganization,
         placements,
+        ...(eventOutbox && {
+          events: {
+            policyVersion: required("BAE6_TENANT_MODEL_ID"),
+            record: eventOutbox.record,
+          },
+        }),
       });
     })()
   : undefined;
@@ -218,7 +262,27 @@ const tenantHandler = tenantService
     })
   : undefined;
 let reconcileTimer: NodeJS.Timeout | undefined;
+let eventTimer: NodeJS.Timeout | undefined;
 let stopReconciliation = false;
+if (eventOutbox) {
+  const deliverEvents = async () => {
+    try {
+      // Bounded per tick; a backlog drains over successive ticks.
+      for (let i = 0; i < 20 && !stopReconciliation; i++)
+        if ((await eventOutbox.deliver()) === 0) break;
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          msg: "authorization event delivery failed",
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
+    if (!stopReconciliation)
+      eventTimer = setTimeout(deliverEvents, 1000).unref();
+  };
+  eventTimer = setTimeout(deliverEvents, 1000).unref();
+}
 if (tenantService) {
   const reconcile = async () => {
     try {
@@ -299,11 +363,16 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     draining = true;
     stopReconciliation = true;
     clearTimeout(reconcileTimer);
+    clearTimeout(eventTimer);
     try {
       await sleep(shutdownDelayMs);
       await drain(server, SHUTDOWN_TOTAL_MS - POOL_CLOSE_MS - shutdownDelayMs);
+      await eventOutbox?.stop();
       // Cut handlers may still hold a client, and pool.end() waits for them.
-      await Promise.race([pool.end(), sleep(POOL_CLOSE_MS)]);
+      await Promise.race([
+        Promise.all([pool.end(), eventPool?.end()]),
+        sleep(POOL_CLOSE_MS),
+      ]);
       process.exit(0);
     } catch {
       console.error(JSON.stringify({ msg: "shutdown failed" }));
