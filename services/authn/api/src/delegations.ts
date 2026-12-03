@@ -40,7 +40,7 @@ export interface NewDelegation {
   applicationId: string;
   taskId: string;
   parentDelegationId?: string;
-  createdByPrincipalId?: string;
+  createdByPrincipalId: string;
   allowedResources: string[];
   allowedActions: string[];
   approvedActions?: string[];
@@ -76,6 +76,9 @@ function validate(limits: DelegationLimits, d: NewDelegation) {
     !PRINCIPAL_ID.test(d.initiatingPrincipalId) ||
     !PRINCIPAL_ID.test(d.actorPrincipalId) ||
     d.initiatingPrincipalId === d.actorPrincipalId ||
+    !PRINCIPAL_ID.test(d.createdByPrincipalId) ||
+    (d.parentDelegationId === undefined &&
+      d.createdByPrincipalId !== d.initiatingPrincipalId) ||
     !SLUG.test(d.applicationId) ||
     !TASK_ID.test(d.taskId) ||
     (d.parentDelegationId !== undefined &&
@@ -180,8 +183,8 @@ export async function createDelegation(
       `INSERT INTO delegations
          (id, tenant_id, initiating_principal_id, actor_principal_id, application_id,
           task_id, parent_id, depth, allowed_resources, allowed_actions, approved_actions,
-          policy_version, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          policy_version, expires_at, created_by_principal_id, released_to_principal_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $3)`,
       [
         id,
         input.tenantId,
@@ -196,6 +199,7 @@ export async function createDelegation(
         input.approvedActions ?? [],
         input.policyVersion,
         input.expiresAt,
+        input.createdByPrincipalId,
       ],
     );
     await client.query("COMMIT");
