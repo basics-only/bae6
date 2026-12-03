@@ -35,25 +35,29 @@ async function call(base, method, path, jwt, body) {
 const read = (key, jwt) =>
   call(url.data, "GET", `/v1/sources/docs/objects/content?key=${key}`, jwt);
 
-test("each of the 20 organizations reads only its own documents", async () => {
-  await Promise.all(
-    ORGS.map(async (org, i) => {
-      const jwt = await token(org, "bae6-context-data", "data:read");
-      const own = await read(`${org}/handbook.txt`, jwt);
-      assert.equal(own.status, 200, org);
-      assert.equal(own.body, `Handbook of ${org}.`);
+const BATCH = 8;
 
-      const neighbour = ORGS[(i + 1) % ORGS.length];
-      const other = await read(`${neighbour}/handbook.txt`, jwt);
-      assert.notEqual(other.status, 200, `${org} read ${neighbour}`);
-      assert.doesNotMatch(JSON.stringify(other.body), /Handbook of/);
-      assert.notEqual(
-        (await read("example/handbook.txt", jwt)).status,
-        200,
-        `${org} read example`,
-      );
-    }),
-  );
+test("each of the 20 organizations reads only its own documents", async () => {
+  const check = async (org, i) => {
+    const jwt = await token(org, "bae6-context-data", "data:read");
+    const own = await read(`${org}/handbook.txt`, jwt);
+    assert.equal(own.status, 200, org);
+    assert.equal(own.body, `Handbook of ${org}.`);
+
+    const neighbour = ORGS[(i + 1) % ORGS.length];
+    const other = await read(`${neighbour}/handbook.txt`, jwt);
+    assert.notEqual(other.status, 200, `${org} read ${neighbour}`);
+    assert.doesNotMatch(JSON.stringify(other.body), /Handbook of/);
+    assert.notEqual(
+      (await read("example/handbook.txt", jwt)).status,
+      200,
+      `${org} read example`,
+    );
+  };
+  for (let start = 0; start < ORGS.length; start += BATCH)
+    await Promise.all(
+      ORGS.slice(start, start + BATCH).map((org, i) => check(org, start + i)),
+    );
 });
 
 test("an issuer no service is configured for is refused", async () => {
