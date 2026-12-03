@@ -758,6 +758,7 @@ test(
       initiatingPrincipalId: owner.principalId,
       createdByPrincipalId: owner.principalId,
       applicationId: "helper",
+      callerApplicationId: "helper",
       taskId: "revoke-route",
       allowedResources: ["document:d1"],
       allowedActions: ["document:read"],
@@ -848,17 +849,21 @@ test(
        VALUES ($1, 'acme', 'agent', 'helper'), ($2, 'acme', 'agent', 'helper')`,
       [agent, helper],
     );
-    const ownerToken = (
-      await mintToken(db, signers, AUTHN_ISSUER, {
-        aud: AUTHN_AUDIENCE,
-        sub: owner.principalId,
-        txn: "delegate-test",
-        tenant_id: "acme",
-        org_path: ["acme"],
-        principal_type: "user",
-        session_id: owner.id,
-      })
-    ).token;
+    const sessionToken = async (application_id: string) =>
+      (
+        await mintToken(db, signers, AUTHN_ISSUER, {
+          aud: AUTHN_AUDIENCE,
+          sub: owner.principalId,
+          txn: "delegate-test",
+          tenant_id: "acme",
+          org_path: ["acme"],
+          principal_type: "user",
+          application_id,
+          session_id: owner.id,
+        })
+      ).token;
+    const ownerToken = await sessionToken("helper");
+    const otherClientToken = await sessionToken("console");
     const scope = {
       actorPrincipalId: agent,
       applicationId: "helper",
@@ -913,7 +918,8 @@ test(
       [scope, 401, undefined],
       [{ ...scope, audience: "nobody" }, 400, ownerToken],
       [{ ...scope, applicationId: undefined }, 400, ownerToken],
-      [{ ...scope, applicationId: "other-app" }, 400, ownerToken],
+      [{ ...scope, applicationId: "other-app" }, 403, ownerToken],
+      [scope, 403, otherClientToken],
       [{ ...scope, expiresInSeconds: 7200 }, 400, ownerToken],
       [{ ...scope, approvedActions: null }, 400, ownerToken],
       [

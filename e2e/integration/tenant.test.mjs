@@ -175,7 +175,7 @@ test("an agent runs only with its delegated scope, cannot widen it or nest under
     "-v",
     "ON_ERROR_STOP=1",
     "-c",
-    `INSERT INTO principals (id, tenant_id, type, owner_application_id) VALUES ('${agentId}', 'acme', 'agent', 'e2e-helper')`,
+    `INSERT INTO principals (id, tenant_id, type, owner_application_id) VALUES ('${agentId}', 'acme', 'agent', 'e2e-helper'); INSERT INTO delegation_applications (tenant_id, client_application_id, application_id) VALUES ('acme', 'console', 'e2e-helper') ON CONFLICT DO NOTHING`,
   );
 
   assert.equal(

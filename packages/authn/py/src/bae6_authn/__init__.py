@@ -7,6 +7,7 @@ from bae6_authn.client import (
     AuthnTransportError,
     AuthnValidationError,
     Delegation,
+    IncomingRequest,
     Me,
     Token,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "AuthnTransportError",
     "AuthnValidationError",
     "Delegation",
+    "IncomingRequest",
     "Me",
     "Token",
 ]

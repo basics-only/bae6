@@ -1,13 +1,35 @@
+import asyncio
 import re
+import time
 from urllib.parse import quote
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Literal, Self, Unpack, cast, get_args
+from typing import Literal, Protocol, Self, Unpack, cast, get_args
 
 import httpx
+from bae6_authn._verify import InvalidToken, Jwk, check_signature, claims_of, decode, key_from_jwk
 from bae6_sdk_core import Credentials, Errors, Options, parse_json
 from bae6_sdk_core import Transport as CoreTransport
-from bae6_sdk_core.identity import Principal, PrincipalType
+from bae6_sdk_core.identity import Bae6TokenClaims, Principal, PrincipalType
+
+_BEARER = re.compile(r"^Bearer ([\x21-\x7e]{1,4096})$")
+_TOKEN_TYPE = "bae6+jwt"
+_MAX_JWKS_KEYS = 20
+_JWKS_MAX_AGE = 10 * 60.0
+_JWKS_COOLDOWN = 30.0
+_JWKS_MAX_STALE = 60 * 60.0
+
+
+class _Headers(Protocol):
+    def get(self, key: str, /) -> str | None: ...
+
+
+class IncomingRequest(Protocol):
+    """Anything with request headers: a Starlette or Flask request, or an object wrapping a dict of lowercase names."""
+
+    @property
+    def headers(self) -> _Headers: ...
+
 
 _SUBJECT_TYPES = {
     "session": "urn:bae6:params:oauth:token-type:session",
@@ -91,6 +113,10 @@ def _is_principal(value: object) -> bool:
     )
 
 
+def _refused(code: Literal["unauthenticated", "invalid_token"]) -> AuthnAuthError:
+    return AuthnAuthError(401, code, f"authn token refused ({code})")
+
+
 def _invalid_response() -> AuthnApiError:
     return AuthnApiError(200, "invalid_response", "authn returned an unusable response")
 
@@ -117,6 +143,10 @@ class Authn:
         self._http = CoreTransport(
             base_url, credentials, timeout=timeout, errors=_ERRORS, transport=transport, **options
         )
+        self._keys: dict[str, Jwk] = {}
+        self._fetched_at = float("-inf")
+        self._next_refresh = 0.0
+        self._loading: asyncio.Future[None] | None = None
 
     async def __aenter__(self) -> Self:
         return self
@@ -131,6 +161,58 @@ class Authn:
 
     async def aclose(self) -> None:
         await self._http.aclose()
+
+    async def authenticate(
+        self, request: IncomingRequest, *, issuer: str, audience: str
+    ) -> Bae6TokenClaims:
+        """Verify the request's bae6 bearer token locally against authn's JWKS and return its claims.
+
+        authn is called only to load or refresh keys, never per request. Raises AuthnAuthError
+        (401) for a missing or invalid token. Keys are cached for 10 minutes and an unknown
+        `kid` refetches at most every 30 s; if authn is unreachable, cached keys keep working
+        for up to an hour.
+        """
+        match = _BEARER.match(request.headers.get("authorization") or "")
+        if not match:
+            raise _refused("unauthenticated")
+        try:
+            decoded = decode(match[1])
+            kid = decoded.header.get("kid")
+            if decoded.header.get("typ") != _TOKEN_TYPE or not isinstance(kid, str):
+                raise InvalidToken("bad header")
+            jwk = await self._key_for(kid)
+            if jwk is None or decoded.header.get("alg") != jwk.alg:
+                raise InvalidToken("unknown key")
+            check_signature(decoded, jwk)
+            return claims_of(decoded.payload, issuer=issuer, audience=audience)
+        except InvalidToken:
+            raise _refused("invalid_token") from None
+
+    async def _key_for(self, kid: str) -> Jwk | None:
+        now = time.monotonic()
+        unknown = kid not in self._keys
+        if unknown or now - self._fetched_at > _JWKS_MAX_AGE:
+            if self._loading is None and now >= self._next_refresh:
+                self._next_refresh = now + _JWKS_COOLDOWN
+                self._loading = asyncio.ensure_future(self._refresh_keys())
+            if self._loading is not None:
+                try:
+                    await asyncio.shield(self._loading)
+                except AuthnError:
+                    if unknown or now - self._fetched_at > _JWKS_MAX_STALE:
+                        raise
+        return self._keys.get(kid)
+
+    async def _refresh_keys(self) -> None:
+        try:
+            body = await self._http.json("GET", "/.well-known/jwks.json")
+            if not isinstance(body, dict) or not isinstance(body.get("keys"), list):
+                raise _invalid_response()
+            parsed = (key_from_jwk(raw) for raw in body["keys"][:_MAX_JWKS_KEYS])
+            self._keys = {jwk.kid: jwk for jwk in parsed if jwk is not None}
+            self._fetched_at = time.monotonic()
+        finally:
+            self._loading = None
 
     async def exchange_token(
         self,

@@ -4,6 +4,11 @@ import type pg from "pg";
 import { recordAudit } from "../admin/audit.js";
 import { fga as guardedFga } from "../admin/relationships.js";
 import type { Delegation } from "../auth/principal.js";
+import {
+  type AuthorizationEvent,
+  authorizationEvent,
+  type EventContext,
+} from "../events/authorization.js";
 import { HttpError } from "../http.js";
 
 export const MAX_DEPTH = 22;
@@ -198,6 +203,10 @@ export function createTenantService(deps: {
   client: OpenFgaClient;
   organization: string;
   maxDepth?: number;
+  events?: {
+    policyVersion: string;
+    record(event: AuthorizationEvent): void;
+  };
   placements?: {
     place(input: {
       tenantId: string;
@@ -818,6 +827,7 @@ export function createTenantService(deps: {
       type: ResourceType,
       id: string,
       delegation?: Delegation,
+      context?: EventContext,
     ) {
       if (
         !PLACEABLE.test(subject) ||
@@ -828,21 +838,61 @@ export function createTenantService(deps: {
       if (!RESOURCE_ID.test(id)) throw invalid("Invalid resource id.");
       const relation = CHECK_RELATION[type];
       const object = `${type}:${id}`;
+      const name = DELEGATED_TYPE[type];
+      const started = performance.now();
+      const emit = (
+        decision: "allow" | "deny" | "indeterminate",
+        reasonCode:
+          | "granted"
+          | "no_relation"
+          | "delegation_scope"
+          | "unavailable",
+      ) => {
+        if (!deps.events || !context) return;
+        try {
+          deps.events.record(
+            authorizationEvent(context, {
+              resource: `${name}:${id}`,
+              action: `${name}:${relation.slice(4)}`,
+              decision,
+              reasonCode,
+              policyVersion: deps.events.policyVersion,
+              latencyMs: performance.now() - started,
+            }),
+          );
+        } catch (err) {
+          console.error(
+            JSON.stringify({
+              msg: "authorization event not recorded",
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          );
+        }
+      };
       if (delegation) {
-        const name = DELEGATED_TYPE[type];
         if (
           !delegation.resources.includes(`${name}:${id}`) ||
           !delegation.actions.includes(`${name}:${relation.slice(4)}`)
-        )
+        ) {
+          emit("deny", "delegation_scope");
           return false;
+        }
       }
-      return deadline.run(Date.now() + CHECK_BUDGET_MS, async () => {
-        const [initiator, actor] = await Promise.all([
-          holds(subject, relation, object),
-          delegation ? holds(delegation.actor, relation, object) : true,
-        ]);
-        return initiator && actor;
-      });
+      let allowed: boolean;
+      try {
+        allowed = await deadline.run(Date.now() + CHECK_BUDGET_MS, async () => {
+          const [initiator, actor] = await Promise.all([
+            holds(subject, relation, object),
+            delegation ? holds(delegation.actor, relation, object) : true,
+          ]);
+          return initiator && actor;
+        });
+      } catch (err) {
+        emit("indeterminate", "unavailable");
+        throw err;
+      }
+      emit(allowed ? "allow" : "deny", allowed ? "granted" : "no_relation");
+      return allowed;
     },
 
     async placeResource(
