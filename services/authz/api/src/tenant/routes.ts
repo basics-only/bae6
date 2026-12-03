@@ -45,6 +45,12 @@ const decode = (segment: string) => {
   }
 };
 
+const decisionContext = (principal: Principal, res: ServerResponse) =>
+  principal.executionContext && {
+    ...principal.executionContext,
+    requestId: requestIdOf(res),
+  };
+
 export function tenantRoutes(
   serviceFor: (
     organization: string,
@@ -84,6 +90,7 @@ export function tenantRoutes(
         match[1] as Parameters<TenantService["check"]>[1],
         match[2] as string,
         principal.delegation,
+        decisionContext(principal, res),
       );
       if (!allowed) throw new HttpError(403, "forbidden", "Not permitted.");
       res.writeHead(200).end();
@@ -217,6 +224,7 @@ export function tenantRoutes(
         resourceType as Parameters<TenantService["check"]>[1],
         resourceId,
         principal.delegation,
+        decisionContext(principal, res),
       );
       if (includeExecutionContext) res.setHeader("cache-control", "no-store");
       send(res, 200, {
