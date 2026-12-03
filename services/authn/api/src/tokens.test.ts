@@ -474,6 +474,7 @@ test(
         initiatingPrincipalId: ALICE,
         actorPrincipalId: AGENT,
         applicationId: "helper",
+        callerApplicationId: "helper",
         taskId: "task-1",
         allowedResources: ["model:finance-llm"],
         allowedActions: ["model:invoke"],

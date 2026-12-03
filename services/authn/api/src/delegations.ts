@@ -16,7 +16,8 @@ export type DelegationErrorCode =
   | "unknown_parent"
   | "exceeds_parent"
   | "exceeds_limit"
-  | "approval_required";
+  | "approval_required"
+  | "application_not_permitted";
 
 export class DelegationError extends Error {
   constructor(
@@ -38,6 +39,7 @@ export interface NewDelegation {
   initiatingPrincipalId: string;
   actorPrincipalId: string;
   applicationId: string;
+  callerApplicationId: string;
   taskId: string;
   parentDelegationId?: string;
   createdByPrincipalId?: string;
@@ -154,6 +156,13 @@ export async function createDelegation(
         throw new DelegationError("exceeds_parent");
       depth = parent.depth + 1;
       if (depth > limits.maxDepth) throw new DelegationError("exceeds_limit");
+    } else if (input.callerApplicationId !== input.applicationId) {
+      const { rowCount } = await client.query(
+        `SELECT 1 FROM delegation_applications
+          WHERE tenant_id = $1 AND client_application_id = $2 AND application_id = $3`,
+        [input.tenantId, input.callerApplicationId, input.applicationId],
+      );
+      if (!rowCount) throw new DelegationError("application_not_permitted");
     }
     const { rows: principals } = await client.query<{
       id: string;
