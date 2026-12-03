@@ -756,6 +756,7 @@ test(
     const common = {
       tenantId: "acme",
       initiatingPrincipalId: owner.principalId,
+      createdByPrincipalId: owner.principalId,
       applicationId: "helper",
       callerApplicationId: "helper",
       taskId: "revoke-route",

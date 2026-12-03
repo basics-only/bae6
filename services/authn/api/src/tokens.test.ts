@@ -472,6 +472,7 @@ test(
       createDelegation(db, limits, {
         tenantId: "acme",
         initiatingPrincipalId: ALICE,
+        createdByPrincipalId: ALICE,
         actorPrincipalId: AGENT,
         applicationId: "helper",
         callerApplicationId: "helper",

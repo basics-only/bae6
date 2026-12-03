@@ -51,6 +51,7 @@ const soon = inMinutes(10);
 const input = (over: Partial<NewDelegation> = {}): NewDelegation => ({
   tenantId: "acme",
   initiatingPrincipalId: ALICE,
+  createdByPrincipalId: ALICE,
   actorPrincipalId: AGENT,
   applicationId: "helper",
   callerApplicationId: over.applicationId ?? "helper",
@@ -91,6 +92,35 @@ test(
 );
 
 test(
+  "a delegation records who created it and that its token went to the initiator",
+  { skip },
+  async () => {
+    const holders = async (id: string) =>
+      (
+        await db.query(
+          "SELECT created_by_principal_id AS created, released_to_principal_id AS released FROM delegations WHERE id = $1",
+          [id],
+        )
+      ).rows[0];
+    const { id: root } = await create({ taskId: "task-h" });
+    assert.deepEqual(await holders(root), { created: ALICE, released: ALICE });
+    const { id: child } = await create({
+      taskId: "task-h",
+      createdByPrincipalId: AGENT,
+      parentDelegationId: root,
+      actorPrincipalId: AGENT2,
+      expiresAt: soon,
+    });
+    assert.deepEqual(await holders(child), { created: AGENT, released: ALICE });
+    await refused(create({ createdByPrincipalId: AGENT }), "invalid_request");
+    await refused(
+      create({ createdByPrincipalId: "garbage" }),
+      "invalid_request",
+    );
+  },
+);
+
+test(
   "a delegation needs a bounded lifetime, a bounded scope and two distinct active principals of the tenant",
   { skip },
   async () => {
@@ -115,7 +145,11 @@ test(
     );
     await refused(create({ applicationId: "other-app" }), "invalid_actor");
     await refused(
-      create({ initiatingPrincipalId: AGENT, actorPrincipalId: ALICE }),
+      create({
+        initiatingPrincipalId: AGENT,
+        createdByPrincipalId: AGENT,
+        actorPrincipalId: ALICE,
+      }),
       "invalid_actor",
     );
     await refused(
