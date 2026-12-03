@@ -10,6 +10,8 @@ packages:
   - services/authz/api/scripts
   - services/authz/api/tests/*
   - examples/authz/express
+  - examples/agent-delegation
+  - examples/sveltekit-oidc-app
   - examples/hello
   - deploy/dev/*
 onlyBuiltDependencies:

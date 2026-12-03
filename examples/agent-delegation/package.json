@@ -1,0 +1,13 @@
+{
+  "name": "@bae6/example-agent-delegation",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@bae6/authn": "workspace:*"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "@bae6/example-sveltekit-oidc-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare": "svelte-kit sync",
+    "dev": "vite dev",
+    "build": "vite build",
+    "start": "node build",
+    "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "test": "tsx --test src/lib/server/*.test.ts"
+  },
+  "dependencies": {
+    "@bae6/authn": "workspace:*"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "5.4.0",
+    "@sveltejs/kit": "2.46.5",
+    "@sveltejs/vite-plugin-svelte": "6.2.1",
+    "@types/node": "^24.19.2",
+    "svelte": "5.41.0",
+    "svelte-check": "4.3.3",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vite": "7.1.10"
+  },
+  "packageManager": "pnpm@10.19.0"
+}
