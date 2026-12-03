@@ -53,6 +53,7 @@ const input = (over: Partial<NewDelegation> = {}): NewDelegation => ({
   initiatingPrincipalId: ALICE,
   actorPrincipalId: AGENT,
   applicationId: "helper",
+  callerApplicationId: over.applicationId ?? "helper",
   taskId: "task-1",
   allowedResources: ["model:finance-llm", "dataset:ledger"],
   allowedActions: ["model:invoke", "dataset:read"],
@@ -132,6 +133,32 @@ test(
         createDelegation(db, { ...limits, maxLifetimeSeconds }, input()),
         "invalid_request",
       );
+  },
+);
+
+test(
+  "a root delegation for another application needs that client to be allowed for it",
+  { skip },
+  async () => {
+    const other = { callerApplicationId: "console" };
+    await refused(create(other), "application_not_permitted");
+    await refused(
+      create({ callerApplicationId: "" }),
+      "application_not_permitted",
+    );
+    await db.query(
+      "INSERT INTO delegation_applications VALUES ('acme', 'console', 'helper'), ('other', 'console', 'helper')",
+    );
+    await create(other);
+    await refused(
+      create({ ...other, tenantId: "third" }),
+      "application_not_permitted",
+    );
+    await refused(
+      create({ callerApplicationId: "chatbot" }),
+      "application_not_permitted",
+    );
+    await db.query("DELETE FROM delegation_applications");
   },
 );
 

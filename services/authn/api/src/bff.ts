@@ -59,6 +59,7 @@ const DELEGATION_STATUS: Record<DelegationErrorCode, number> = {
   unknown_parent: 404,
   exceeds_parent: 403,
   approval_required: 403,
+  application_not_permitted: 403,
 };
 
 export interface DelegationDeps {
@@ -459,6 +460,7 @@ export function createBffRoutes(deps: BffDeps) {
         initiatingPrincipalId: claims.sub,
         actorPrincipalId,
         applicationId,
+        callerApplicationId: claims.application_id ?? "",
         taskId,
         ...(parentDelegationId !== undefined && { parentDelegationId }),
         createdByPrincipalId: claims.act?.sub ?? claims.sub,
