@@ -52,7 +52,11 @@ const userTokens = async (i) => {
     ai: await token(issuer, `load-${i}`, "bae6-ai", "ai:invoke"),
   };
 };
-const embedToken = await workloadToken("research-agent", "bae6-context");
+// authn tokens last 300 s, so refresh well before that.
+let embedToken = await workloadToken("research-agent", "bae6-context");
+setInterval(async () => {
+  embedToken = await workloadToken("research-agent", "bae6-context");
+}, 120_000).unref();
 
 const json = { "content-type": "application/json" };
 const signal = () => AbortSignal.timeout(requestTimeoutMs);

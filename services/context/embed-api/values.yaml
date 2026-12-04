@@ -29,7 +29,7 @@ env:
     {"collections":[
     {"id":"kb","organization":"example","model":{"id":"replace-with-model","dimensions":1024},
     "source":{"region":"us-east-1","bucket":"replace-with-bucket","prefix":"example/"},
-    "acl":[{"prefix":"","principals":["user:replace-with-subject"]}]}]}
+    "acl":[{"prefix":"","principals":["workload:replace-with-authz-principal-id"]}]}]}
 
 # Secrets are named here and read from the environment; never inline them. They are read once
 # at start, so rotating one needs a rollout.
