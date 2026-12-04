@@ -8,10 +8,10 @@ info:
     and approved; it never proxies calls, never stores access tokens, and is not on the path
     of a client that already talks to a server directly.
 
-    **Identity.** The workload is identified by its bearer token. The organization comes from
-    the token issuer's configuration, never from claims or bodies. Three independent scopes:
-    `mcp:publish` (register servers and versions), `mcp:approve` (approve and revoke) and
-    `mcp:discover` (read). Approval does not grant invocation: whoever calls a listed server
+    **Identity.** The caller is identified by its bae6-authn token, and the organization comes
+    from the verified context, never from claims or bodies. Three independent bae6-authz grants
+    on `api` resources: `context-mcp-publish` (register servers and versions),
+    `context-mcp-approve` (approve and revoke) and `context-mcp-discover` (read). Approval does not grant invocation: whoever calls a listed server
     must be authorized by that server, and by the caller's own policy, at the time of the call.
 
     **Tenancy.** A server of another organization is `404 not_found`, the same as one that
@@ -23,8 +23,8 @@ info:
     `409 conflict`. Approved versions are immutable, and a revoked version cannot return:
     publish a new version.
 
-    **Discovery.** Callers with only `mcp:discover` see approved versions, and servers with
-    none are `404`. Callers holding `mcp:publish` or `mcp:approve` also see pending and
+    **Discovery.** Callers with only `context-mcp-discover` see approved versions, and servers with
+    none are `404`. Callers holding `context-mcp-publish` or `context-mcp-approve` also see pending and
     revoked versions so they can manage them.
 
     **Endpoints.** Endpoint URIs must be `https`, name a host (never an IP literal), carry no
@@ -52,12 +52,11 @@ paths:
   /v1/servers:
     post:
       operationId: createServer
-      summary: Registers a server with its first version. Needs `mcp:publish`.
+      summary: Registers a server with its first version. Needs `context-mcp-publish`.
       description: |
         The version starts `pending`. Registering an ID that exists in the organization is
         `409 conflict`; add a version instead.
       parameters:
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       requestBody:
         required: true
@@ -88,11 +87,10 @@ paths:
           $ref: "../../../contracts/openapi/common.yaml#/components/responses/Unavailable"
     get:
       operationId: listServers
-      summary: The organization's servers, by ID. Needs a registry scope.
+      summary: The organization's servers, by ID. Needs a registry grant.
       parameters:
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/Cursor"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/Limit"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       responses:
         "200":
@@ -114,10 +112,9 @@ paths:
   /v1/servers/{serverId}:
     get:
       operationId: getServer
-      summary: One server and the versions visible to the caller. Needs a registry scope.
+      summary: One server and the versions visible to the caller. Needs a registry grant.
       parameters:
         - $ref: "#/components/parameters/ServerId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       responses:
         "200":
@@ -139,12 +136,11 @@ paths:
   /v1/servers/{serverId}/versions:
     post:
       operationId: createVersion
-      summary: Publishes a new `pending` version. Needs `mcp:publish`.
+      summary: Publishes a new `pending` version. Needs `context-mcp-publish`.
       description: |
         A version string is published once. At most 50 versions per server.
       parameters:
         - $ref: "#/components/parameters/ServerId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       requestBody:
         required: true
@@ -178,13 +174,12 @@ paths:
   /v1/servers/{serverId}/approve:
     post:
       operationId: approveVersion
-      summary: Approves a pending version. Needs `mcp:approve`.
+      summary: Approves a pending version. Needs `context-mcp-approve`.
       description: |
         The approver cannot also be the version's publisher. `scanStatus` records the result
         of the operator's own scan; the registry runs none, so it is recorded as given.
       parameters:
         - $ref: "#/components/parameters/ServerId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       requestBody:
         required: true
@@ -218,12 +213,11 @@ paths:
   /v1/servers/{serverId}/revoke:
     post:
       operationId: revokeVersion
-      summary: Revokes one version, or every version when `version` is absent. Needs `mcp:approve`.
+      summary: Revokes one version, or every version when `version` is absent. Needs `context-mcp-approve`.
       description: |
         Revocation takes effect for the next discovery call. It cannot be undone.
       parameters:
         - $ref: "#/components/parameters/ServerId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       requestBody:
         content:
@@ -254,7 +248,7 @@ paths:
   /v1/servers/{serverId}/health:
     get:
       operationId: getServerHealth
-      summary: Whether an approved version's endpoint answers as declared. Needs `mcp:discover`.
+      summary: Whether an approved version's endpoint answers as declared. Needs `context-mcp-discover`.
       description: |
         Probes the version's endpoint, or the latest approved version's when `version` is
         absent: one bounded request that follows no redirects. For `oauth2` servers it also
@@ -267,7 +261,6 @@ paths:
           in: query
           schema:
             $ref: "#/components/schemas/VersionName"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       responses:
         "200":
@@ -299,13 +292,6 @@ components:
       required: true
       schema:
         $ref: "#/components/schemas/ServerId"
-    EndUserToken:
-      name: Bae6-End-User-Token
-      in: header
-      description: Optional verified user token; the user becomes the subject.
-      schema:
-        type: string
-        maxLength: 8192
   responses:
     Conflict:
       description: The request conflicts with the stored state.

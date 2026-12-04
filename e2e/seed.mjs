@@ -60,6 +60,7 @@ await expect(
 const unitOf = (resource) =>
   resource.startsWith("dataset:") ||
   resource.startsWith("document:") ||
+  resource.startsWith("mcp_server:") ||
   resource.startsWith("api:context-")
     ? "context"
     : "ai";
@@ -77,6 +78,10 @@ const grants = {
   "dataset:docs": [researchAgent],
   "document:kb": [researchAgent, embedWorker],
   "api:context-embed-write": [researchAgent],
+  "api:context-mcp-publish": [researchAgent],
+  "api:context-mcp-approve": [embedWorker],
+  "api:context-mcp-discover": [researchAgent],
+  "mcp_server:echo-e2e": [researchAgent],
 };
 for (const [resource, subjects] of Object.entries(grants)) {
   const [resourceType, resourceId] = resource.split(":");

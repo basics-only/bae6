@@ -5,13 +5,18 @@ import {
   type ServerResponse,
 } from "node:http";
 import { SERVER_ID, VERSION_NAME, type Version } from "@bae6/context-mcp";
-import { type Entries, RegistryUnavailable } from "./entries.js";
+import {
+  type Entries,
+  type EntriesCaller,
+  RegistryDenied,
+  RegistryUnavailable,
+} from "./entries.js";
 import { envelope, HttpError, readJson, send } from "./http.js";
-import { type Identity, identify, type Verifier } from "./identity.js";
+import type { Authorize } from "./identity.js";
 import { type ToolCall, UpstreamError } from "./upstream.js";
 
 export interface GatewayDeps {
-  verify: Verifier;
+  authorize: Authorize;
   entries: Entries;
   upstream(call: ToolCall): Promise<unknown>;
   maxInflight: number;
@@ -27,7 +32,6 @@ const WRITE_DEADLINE_MS = 30_000;
 const MAX_CONNECTIONS = 256;
 const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const ROUTE = /^\/v1\/servers\/([^/]{1,64})\/tools\/call$/;
-const SCOPE = "mcp:invoke";
 
 const notFound = () => new HttpError(404, "not_found", "Not found.");
 const invalid = (message: string) =>
@@ -136,41 +140,11 @@ export function createGateway(deps: GatewayDeps) {
     }
     if (!path.startsWith("/v1/")) throw notFound();
 
-    let who: (Identity & { workloadId?: string }) | null;
-    try {
-      who = await identify(
-        deps.verify,
-        req.headers.authorization,
-        header(req, "bae6-end-user-token"),
-      );
-    } catch (err) {
-      log({ msg: "identity_unavailable", error: (err as Error).name });
-      throw new HttpError(
-        503,
-        "unavailable",
-        "Identity provider unavailable.",
-        5,
-      );
+    if (header(req, "bae6-end-user-token") !== undefined) {
+      throw invalid("Bae6-End-User-Token is not accepted.");
     }
-    if (!who) {
-      throw new HttpError(
-        401,
-        "unauthenticated",
-        "Missing or invalid credentials.",
-      );
-    }
-    Object.assign(access, {
-      organizationId: who.organizationId,
-      applicationId: who.applicationId,
-      subjectId: who.subjectId,
-      ...(who.workloadId ? { workloadId: who.workloadId } : {}),
-    });
-
     const m = ROUTE.exec(path);
     if (!m || req.method !== "POST") throw notFound();
-    if (!who.scopes.includes(SCOPE)) {
-      throw new HttpError(403, "forbidden", `Missing scope ${SCOPE}.`);
-    }
     let id: string;
     try {
       id = decodeURIComponent(m[1] ?? "");
@@ -178,17 +152,48 @@ export function createGateway(deps: GatewayDeps) {
       throw notFound();
     }
     if (!SERVER_ID.test(id)) throw notFound();
-    Object.assign(access, { operation: "callTool", serverId: id });
+
+    const authorization = req.headers.authorization;
+    const decision = await deps.authorize(authorization, {
+      resourceType: "mcp_server",
+      resourceId: id,
+    });
+    if (!decision.allowed) {
+      throw new HttpError(
+        decision.status,
+        decision.code,
+        decision.message,
+        decision.status === 503 ? 5 : undefined,
+      );
+    }
+    const { who } = decision;
+    Object.assign(access, {
+      organizationId: who.organizationId,
+      applicationId: who.applicationId,
+      subjectId: who.subjectId,
+      operation: "callTool",
+      serverId: id,
+    });
 
     // A slow body must not hold a slot, so it is read before one is taken.
     const call = parseCall(
       await readJson(req, MAX_BODY_BYTES, BODY_DEADLINE_MS),
     );
     Object.assign(access, { tool: call.tool });
-    const org = who.organizationId;
-    const release = admit(res, org);
+    const release = admit(res, who.organizationId);
     try {
-      await invoke(res, requestId, org, id, call, access);
+      await invoke(
+        res,
+        requestId,
+        {
+          organization: who.organizationId,
+          subject: who.subjectId,
+          authorization: authorization as string,
+        },
+        id,
+        call,
+        access,
+      );
     } finally {
       release();
     }
@@ -197,15 +202,18 @@ export function createGateway(deps: GatewayDeps) {
   async function invoke(
     res: ServerResponse,
     requestId: string,
-    org: string,
+    caller: EntriesCaller,
     id: string,
     call: ReturnType<typeof parseCall>,
     access: Record<string, unknown>,
   ) {
     let server: Awaited<ReturnType<Entries>>;
     try {
-      server = await deps.entries(org, id);
+      server = await deps.entries(caller, id);
     } catch (err) {
+      if (err instanceof RegistryDenied) {
+        throw new HttpError(403, "forbidden", "Not permitted.");
+      }
       if (!(err instanceof RegistryUnavailable)) throw err;
       log({ msg: "registry_unavailable", requestId, reason: err.message });
       throw new HttpError(503, "unavailable", "Registry unavailable.", 5);

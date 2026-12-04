@@ -10,7 +10,6 @@ const start = (env: Record<string, string>) =>
       cwd: new URL("..", import.meta.url),
       env: {
         PATH: process.env.PATH ?? "",
-        BAE6_MCP_ISSUERS: "[]",
         BAE6_MCP_DATABASE_URL: "postgres://127.0.0.1:1/none",
         ...env,
       },

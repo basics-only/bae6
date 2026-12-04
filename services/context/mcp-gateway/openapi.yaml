@@ -7,18 +7,20 @@ info:
     The gateway executes calls the registry only catalogs (ADR 0006). It is optional; the
     registry does not depend on it.
 
-    **Identity.** The workload is identified by its bearer token and needs `mcp:invoke`. The
-    organization comes from the token issuer's configuration, never from claims or bodies.
+    **Identity.** The caller is identified by its bae6-authn token and needs the bae6-authz
+    `mcp_server` grant for the server, and a registry read grant, because the gateway asks the
+    registry with the caller's own token. The organization comes from the verified context,
+    never from claims or bodies.
     A server of another organization is `404 not_found`, the same as one that does not exist.
 
     **Authorization.** A call needs an approved version (the latest approved, or the one named
     by `version`) and a tool that version declares. Anything else is refused before the
     network is touched. Approving a server that declares `none` lets every holder of
-    `mcp:invoke` in the organization call its declared tools.
+    the `mcp_server` grant call its declared tools.
 
     **Upstream authentication.** Only `none` is supported. A version declaring `oauth2` is
-    `409 upstream_auth_unsupported`. The caller's token and any other credential are never
-    sent upstream.
+    `409 upstream_auth_unsupported`. The caller's token goes only to the registry, never
+    upstream.
 
     **Egress.** The endpoint is checked against the operator's egress policy at call time,
     resolved to public addresses only, and redirects are refused.
@@ -44,10 +46,9 @@ paths:
   /v1/servers/{serverId}/tools/call:
     post:
       operationId: callTool
-      summary: Calls a declared tool on an approved server. Needs `mcp:invoke`.
+      summary: Calls a declared tool on an approved server. Needs an `mcp_server` grant.
       parameters:
         - $ref: "#/components/parameters/ServerId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       requestBody:
         required: true
@@ -117,13 +118,6 @@ components:
       required: true
       schema:
         $ref: "#/components/schemas/ServerId"
-    EndUserToken:
-      name: Bae6-End-User-Token
-      in: header
-      description: Optional verified user token; the user becomes the subject.
-      schema:
-        type: string
-        maxLength: 8192
   schemas:
     ServerId:
       type: string

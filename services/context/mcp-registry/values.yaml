@@ -24,8 +24,9 @@ env:
   # is allowed: set it before exposing the registry to publishers you do not control.
   # Comma-separated domains, no leading dot: example.com allows example.com and *.example.com.
   BAE6_MCP_ALLOWED_HOST_SUFFIXES: example.invalid
-  BAE6_MCP_ISSUERS: >-
-    [{"issuer":"https://idp.example.invalid/","audience":"bae6-context-mcp","jwksUri":"https://idp.example.invalid/.well-known/jwks.json","organization":"example","application":"example-app"}]
+  BAE6_AUTHN_URL: https://authn.example.invalid
+  BAE6_AUTHZ_URL: https://authz.example.invalid
+  BAE6_AUTHN_CLIENT_SECRET_FILE: /run/secrets/authn/authn-client-secret
 
 # Secrets are named here and read from the environment; never inline them. They are read once
 # at start, so rotating one needs a rollout.
@@ -33,6 +34,10 @@ envFromSecrets:
   - name: BAE6_MCP_DATABASE_URL
     secret: bae6-context-mcp-registry
     key: database-url
+
+secretMounts:
+  - secret: bae6-context-mcp-registry-authn
+    mountPath: /run/secrets/authn
 
 resources:
   requests:
@@ -43,7 +48,7 @@ resources:
 
 networkPolicy:
   egress:
-    # Postgres, the identity provider's JWKS and the registered servers' health endpoints;
+    # Postgres, authn, authz and the registered servers' health endpoints;
     # narrow per target.
     - to:
         - ipBlock:

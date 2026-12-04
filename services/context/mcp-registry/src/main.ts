@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
+import { Authn } from "@bae6/authn";
+import { tenantGuard } from "@bae6/authz/middleware";
 import { createProbe, type EgressPolicy, Registry } from "@bae6/context-mcp";
 import { PgRegistryStore } from "@bae6/context-mcp-postgres";
 import pg from "pg";
-import { createVerifier, type Issuer } from "./identity.js";
+import { fromGuard } from "./identity.js";
 import { createRegistryApi } from "./server.js";
 
 const env = process.env;
@@ -24,7 +27,6 @@ const dev = (name: string) => {
   if (on) log({ msg: "insecure_dev_flag", flag: name });
   return on;
 };
-const allowHttpJwks = dev("BAE6_ALLOW_HTTP_JWKS");
 const allowInsecure = dev("BAE6_MCP_ALLOW_INSECURE_ENDPOINTS");
 
 function required(name: string) {
@@ -33,12 +35,6 @@ function required(name: string) {
   return v;
 }
 
-const issuers = JSON.parse(env.BAE6_MCP_ISSUERS ?? "null") as Issuer[] | null;
-if (!Array.isArray(issuers)) {
-  throw new Error(
-    "BAE6_MCP_ISSUERS must be a JSON array of {issuer,audience,jwksUri,organization,application}",
-  );
-}
 const suffixes = (env.BAE6_MCP_ALLOWED_HOST_SUFFIXES ?? "")
   .split(",")
   .map((s) => s.trim())
@@ -50,6 +46,26 @@ const policy: EgressPolicy = {
   ...(suffixes.length > 0 ? { allowedHostSuffixes: suffixes } : {}),
   ...(allowInsecure ? { allowInsecure } : {}),
 };
+
+const authn = new Authn({
+  baseUrl: required("BAE6_AUTHN_URL"),
+  credentials: readFileSync(
+    required("BAE6_AUTHN_CLIENT_SECRET_FILE"),
+    "utf8",
+  ).trim(),
+});
+const authorize = fromGuard(
+  tenantGuard({
+    authz: { baseUrl: required("BAE6_AUTHZ_URL"), application: "bae6-context" },
+    includeExecutionContext: true,
+    exchange: (subjectToken) =>
+      authn.exchangeToken({
+        subjectToken,
+        subjectTokenType: "jwt",
+        audience: "bae6-authz",
+      }),
+  }),
+);
 
 const port = int("PORT", 8080, 1, 65535);
 const maxInflight = int("BAE6_MAX_INFLIGHT", 32, 1, 10_000);
@@ -73,7 +89,7 @@ pool.on("error", (err) => log({ msg: "pool_error", error: err.name }));
 await PgRegistryStore.migrate(pool);
 
 const server = createRegistryApi({
-  verify: createVerifier(issuers, { allowHttpJwks }),
+  authorize,
   registry: new Registry(new PgRegistryStore(pool), policy),
   probe: createProbe(policy),
   ping: async () => void (await pool.query("SELECT 1")),
