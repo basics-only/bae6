@@ -60,7 +60,7 @@ services:
       - authn-keys:/run/secrets/authn-keys:ro
       - authn-secrets:/run/secrets/authn:ro
     ports:
-      - "127.0.0.1:8092:8080"
+      - "127.0.0.1:8092-8093:8080"
     depends_on:
       postgres: {condition: service_healthy}
       authn-keys: {condition: service_completed_successfully}
