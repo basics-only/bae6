@@ -8,6 +8,7 @@ import { SERVER_ID, VERSION_NAME, type Version } from "@bae6/context-mcp";
 import {
   type Entries,
   type EntriesCaller,
+  RegistryDenied,
   RegistryUnavailable,
 } from "./entries.js";
 import { envelope, HttpError, readJson, send } from "./http.js";
@@ -210,6 +211,9 @@ export function createGateway(deps: GatewayDeps) {
     try {
       server = await deps.entries(caller, id);
     } catch (err) {
+      if (err instanceof RegistryDenied) {
+        throw new HttpError(403, "forbidden", "Not permitted.");
+      }
       if (!(err instanceof RegistryUnavailable)) throw err;
       log({ msg: "registry_unavailable", requestId, reason: err.message });
       throw new HttpError(503, "unavailable", "Registry unavailable.", 5);

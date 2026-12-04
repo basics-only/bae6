@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
-import { createEntries, RegistryUnavailable } from "./entries.js";
+import {
+  createEntries,
+  RegistryDenied,
+  RegistryUnavailable,
+} from "./entries.js";
 
 const requests: { path?: string; authorization?: string }[] = [];
 let respond: (path: string) => { status: number; body: string } = () => ({
@@ -117,7 +121,6 @@ test("not found is null and is not cached", async () => {
 test("registry errors, junk and oversized replies fail instead of looking like not found", async () => {
   const bad: [number, string][] = [
     [500, "{}"],
-    [401, "{}"],
     [200, "not json"],
     [200, server({ pad: "x".repeat(5000) })],
   ];
@@ -129,6 +132,14 @@ test("registry errors, junk and oversized replies fail instead of looking like n
       RegistryUnavailable,
       `${status} ${body.slice(0, 10)}`,
     );
+  }
+});
+
+test("a registry refusal of the caller is a denial, not an outage", async () => {
+  for (const status of [401, 403]) {
+    reset();
+    respond = () => ({ status, body: "{}" });
+    await assert.rejects(entries()(alice, "tools"), RegistryDenied);
   }
 });
 

@@ -10,6 +10,7 @@ export interface EntriesOptions {
 }
 
 export class RegistryUnavailable extends Error {}
+export class RegistryDenied extends Error {}
 
 export interface EntriesCaller {
   organization: string;
@@ -46,6 +47,10 @@ export function createEntries(o: EntriesOptions): Entries {
     if (res.status === 404) {
       await res.body?.cancel();
       return null;
+    }
+    if (res.status === 401 || res.status === 403) {
+      await res.body?.cancel();
+      throw new RegistryDenied(`registry answered ${res.status}`);
     }
     if (res.status !== 200) {
       await res.body?.cancel();

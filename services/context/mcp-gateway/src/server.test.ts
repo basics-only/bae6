@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import type { Server, Version } from "@bae6/context-mcp";
 import AjvModule from "ajv/dist/2020.js";
 import { parse } from "yaml";
-import { RegistryUnavailable } from "./entries.js";
+import { RegistryDenied, RegistryUnavailable } from "./entries.js";
 import type { Authorize } from "./identity.js";
 import { createGateway } from "./server.js";
 import { type ToolCall, UpstreamError } from "./upstream.js";
@@ -78,6 +78,7 @@ const entry = (versions: Version[]): Server => ({
 
 let servers: Record<string, Server | undefined> = {};
 let registryDown = false;
+let registryDenies = false;
 let upstreamCalls: ToolCall[] = [];
 let upstreamResult: () => Promise<unknown> = async () => ({ ok: true });
 const logs: Record<string, unknown>[] = [];
@@ -88,6 +89,7 @@ const gateway = createGateway({
   entries: async (who, id) => {
     forwarded.push(who.authorization);
     if (registryDown) throw new RegistryUnavailable("down");
+    if (registryDenies) throw new RegistryDenied("no");
     const s = servers[`${who.organization}/${id}`];
     return s ?? null;
   },
@@ -110,6 +112,7 @@ after(() => gateway.close());
 const reset = (versions: Version[] = [version()]) => {
   servers = { "acme/tools": entry(versions) };
   registryDown = false;
+  registryDenies = false;
   upstreamCalls = [];
   upstreamResult = async () => ({ ok: true });
   logs.length = 0;
@@ -335,6 +338,14 @@ test("an unreachable registry fails the call closed", async () => {
   registryDown = true;
   const res = await post("caller", { tool: "echo" });
   assert.deepEqual(await codeOf(res), [503, "unavailable"]);
+  assert.equal(upstreamCalls.length, 0);
+});
+
+test("a registry that refuses the caller is a 403 the client should not retry", async () => {
+  reset();
+  registryDenies = true;
+  const res = await post("caller", { tool: "echo" });
+  assert.deepEqual([res.status, res.headers.get("retry-after")], [403, null]);
   assert.equal(upstreamCalls.length, 0);
 });
 
