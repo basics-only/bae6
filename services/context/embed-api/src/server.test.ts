@@ -53,23 +53,53 @@ const hit = {
   score: 0.9,
 };
 
-const who = (org: string, scopes: string[], sub = "alice"): Identity => ({
-  subjectId: sub,
-  subjectType: "user",
-  organizationId: org,
-  applicationId: "app",
-  scopes,
+const WRITE = "api:context-embed-write";
+const who = (org: string, grants: string[], sub = "alice") => ({
+  who: {
+    subjectId: sub,
+    subjectType: "user",
+    organizationId: org,
+    applicationId: "app",
+  } satisfies Identity,
+  grants,
 });
-const identities: Record<string, Identity> = {
-  acme: who("acme", ["embed:read", "embed:write"]),
-  reader: who("acme", ["embed:read"]),
-  writer: who("acme", ["embed:write"]),
-  globex: who("globex", ["embed:read", "embed:write"]),
-  odd: who("acme", ["embed:read"], "has space"),
-};
+const callers = {
+  acme: who("acme", [WRITE, "document:*"]),
+  reader: who("acme", ["document:*"]),
+  writer: who("acme", [WRITE]),
+  globex: who("globex", [WRITE, "document:*"]),
+  odd: who("acme", ["document:*"], "has space"),
+  kbOnly: who("acme", ["document:kb"]),
+} as Record<string, ReturnType<typeof who> | undefined>;
+const checked: string[] = [];
 const logs: Record<string, unknown>[] = [];
 const server = createEmbedApi({
-  verify: async (t) => (t ? (identities[t] ?? null) : null),
+  authorize: async (authorization, { resourceType, resourceId }) => {
+    const key = `${resourceType}:${resourceId}`;
+    checked.push(key);
+    const caller =
+      callers[/^Bearer (.+)$/.exec(authorization ?? "")?.[1] ?? ""];
+    if (!caller) {
+      return {
+        allowed: false,
+        status: 401,
+        code: "unauthenticated",
+        message: "Refused.",
+      };
+    }
+    if (
+      !caller.grants.includes(key) &&
+      !caller.grants.includes(`${resourceType}:*`)
+    ) {
+      return {
+        allowed: false,
+        status: 403,
+        code: "forbidden",
+        message: "Refused.",
+      };
+    }
+    return { allowed: true, who: caller.who };
+  },
   collections: [
     { id: "kb", organization: "acme", sourcePrefix: "docs/", model },
     { id: "kb", organization: "globex", sourcePrefix: "", model },
@@ -170,6 +200,32 @@ test("refuses missing credentials and the wrong scope for each operation", async
     403,
   );
   assert.equal(embedded.length + searches.length + removed.length, 0);
+});
+
+test("reads check the collection as a document and writes check the write api, never the end-user header", async () => {
+  checked.length = 0;
+  assert.equal((await search("kbOnly", { query: "x" })).status, 200);
+  assert.deepEqual(checked, ["document:kb"]);
+  assert.equal(
+    (await call("POST", "/v1/collections/other/search", "kbOnly", {})).status,
+    403,
+  );
+  assert.equal(
+    (await call("POST", "/v1/collections/kb/syncs", "kbOnly")).status,
+    403,
+  );
+  assert.deepEqual(checked.slice(1), ["document:other", WRITE]);
+  checked.length = 0;
+  const res = await fetch(`${base}/v1/collections/kb/search`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer acme",
+      "bae6-end-user-token": "x",
+    },
+    body: JSON.stringify({ query: "x" }),
+  });
+  assert.deepEqual(await codeOf(res), [400, "invalid_request"]);
+  assert.deepEqual(checked, []);
 });
 
 test("another organization's collection is the same 404 as a missing one", async () => {

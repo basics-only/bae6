@@ -16,7 +16,7 @@ import {
 } from "@bae6/context-embed";
 import { COLLECTION_ID } from "./config.js";
 import { envelope, HttpError, readJson, send } from "./http.js";
-import { type Identity, identify, type Verifier } from "./identity.js";
+import type { Authorize, Identity } from "./identity.js";
 
 export interface BoundCollection {
   id: string;
@@ -26,7 +26,7 @@ export interface BoundCollection {
 }
 
 export interface EmbedApiDeps {
-  verify: Verifier;
+  authorize: Authorize;
   collections: readonly BoundCollection[];
   index: VectorIndex & {
     ensureCollection(
@@ -78,13 +78,11 @@ const OPERATION: Record<string, Operation | undefined> = {
   "POST:search": "search",
   "DELETE:documents": "deleteDocument",
 };
-const SCOPE: Record<Operation, string> = {
-  createCollection: "embed:write",
-  startSync: "embed:write",
-  getSync: "embed:read",
-  search: "embed:read",
-  deleteDocument: "embed:write",
-};
+const WRITES = new Set<Operation>([
+  "createCollection",
+  "startSync",
+  "deleteDocument",
+]);
 
 const STATUS: Record<EmbedErrorCode, number> = {
   invalid_request: 400,
@@ -224,43 +222,17 @@ export function createEmbedApi(deps: EmbedApiDeps) {
     }
     if (!path.startsWith("/v1/")) throw notFound();
 
-    let who: (Identity & { workloadId?: string }) | null;
-    try {
-      who = await identify(
-        deps.verify,
-        req.headers.authorization,
-        header(req, "bae6-end-user-token"),
-      );
-    } catch (err) {
-      log({ msg: "identity_unavailable", error: (err as Error).name });
+    if (header(req, "bae6-end-user-token") !== undefined) {
       throw new HttpError(
-        503,
-        "unavailable",
-        "Identity provider unavailable.",
-        5,
+        400,
+        "invalid_request",
+        "Bae6-End-User-Token is not accepted.",
       );
     }
-    if (!who) {
-      throw new HttpError(
-        401,
-        "unauthenticated",
-        "Missing or invalid credentials.",
-      );
-    }
-    Object.assign(access, {
-      organizationId: who.organizationId,
-      applicationId: who.applicationId,
-      subjectId: who.subjectId,
-      ...(who.workloadId ? { workloadId: who.workloadId } : {}),
-    });
-
     const m = ROUTE.exec(path);
     const op = m ? OPERATION[`${req.method}:${m[2] ?? ""}`] : undefined;
     if (!m || !op || (op === "getSync") !== (m[3] !== undefined)) {
       throw notFound();
-    }
-    if (!who.scopes.includes(SCOPE[op])) {
-      throw new HttpError(403, "forbidden", `Missing scope ${SCOPE[op]}.`);
     }
     let id: string;
     try {
@@ -268,10 +240,29 @@ export function createEmbedApi(deps: EmbedApiDeps) {
     } catch {
       throw notFound();
     }
+    if (!COLLECTION_ID.test(id)) throw notFound();
+    const decision = await deps.authorize(
+      req.headers.authorization,
+      WRITES.has(op)
+        ? { resourceType: "api", resourceId: "context-embed-write" }
+        : { resourceType: "document", resourceId: id },
+    );
+    if (!decision.allowed) {
+      throw new HttpError(
+        decision.status,
+        decision.code,
+        decision.message,
+        decision.status === 503 ? 5 : undefined,
+      );
+    }
+    const who = decision.who;
+    Object.assign(access, {
+      organizationId: who.organizationId,
+      applicationId: who.applicationId,
+      subjectId: who.subjectId,
+    });
     // Another organization's collection is indistinguishable from a missing one (ADR-0002).
-    const bound = COLLECTION_ID.test(id)
-      ? byOrg.get(who.organizationId)?.get(id)
-      : undefined;
+    const bound = byOrg.get(who.organizationId)?.get(id);
     if (!bound) throw notFound();
     Object.assign(access, { collectionId: bound.id, operation: op });
     const scope: Scope = {

@@ -1,4 +1,5 @@
 import { appendFileSync } from "node:fs";
+import { workloadToken } from "../acme.mjs";
 import { ORGS, orgIssuer } from "../orgs/orgs.mjs";
 
 // spike runs low, very high, then low again, so the last row shows recovery.
@@ -41,18 +42,17 @@ async function token(issuer, sub, aud, scope) {
   return (await res.json()).access_token;
 }
 
-// Users are spread round-robin over the organizations. Search stays on the example
-// organization because each embed deployment serves exactly one organization.
+// Users are spread round-robin over the organizations. Search is one workload's token:
+// embed accepts only bae6-authn tokens, which the mock IdP cannot mint for other tenants.
 const userTokens = async (i) => {
   const org = orgs[i % orgs.length];
   const issuer = orgIssuer(oidc, org);
   return {
     org,
     ai: await token(issuer, `load-${i}`, "bae6-ai", "ai:invoke"),
-    embed: await token(oidc, `load-${i}`, "bae6-context-embed", "embed:read"),
   };
 };
-const endUser = await token(oidc, "alice", "bae6-context-embed", "");
+const embedToken = await workloadToken("research-agent", "bae6-context");
 
 const json = { "content-type": "application/json" };
 const signal = () => AbortSignal.timeout(requestTimeoutMs);
@@ -67,14 +67,10 @@ const scenarios = {
       }),
       signal: signal(),
     }),
-  search: (t) =>
+  search: () =>
     fetch("http://127.0.0.1:8083/v1/collections/kb/search", {
       method: "POST",
-      headers: {
-        authorization: `Bearer ${t.embed}`,
-        "bae6-end-user-token": endUser,
-        ...json,
-      },
+      headers: { authorization: `Bearer ${embedToken}`, ...json },
       body: JSON.stringify({ query: "expense reimbursement", limit: 5 }),
       signal: signal(),
     }),

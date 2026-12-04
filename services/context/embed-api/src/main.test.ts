@@ -10,7 +10,6 @@ const start = (env: Record<string, string>) =>
       cwd: new URL("..", import.meta.url),
       env: {
         PATH: process.env.PATH ?? "",
-        BAE6_EMBED_ISSUERS: "[]",
         BAE6_EMBED_CONFIG: '{"collections":[]}',
         BAE6_AI_TOKEN: "t",
         ...env,

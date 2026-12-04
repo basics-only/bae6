@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { Authn } from "@bae6/authn";
+import { tenantGuard } from "@bae6/authz/middleware";
 import type { ObjectSource } from "@bae6/context-data";
 import { awsCredentials, createS3Source } from "@bae6/context-data-s3";
 import { prefixAcl, Worker } from "@bae6/context-embed";
 import { PgJobQueue, PgVectorIndex } from "@bae6/context-embed-pgvector";
 import pg from "pg";
 import { type CollectionConfig, parseConfig } from "./config.js";
-import { createVerifier, type Issuer, principalOf } from "./identity.js";
+import { fromGuard } from "./identity.js";
 import { createAiEmbeddingModel } from "./model.js";
 import { type BoundCollection, createEmbedApi } from "./server.js";
 
@@ -31,7 +33,6 @@ const dev = (name: string) => {
   if (on) log({ msg: "insecure_dev_flag", flag: name });
   return on;
 };
-const allowHttpJwks = dev("BAE6_ALLOW_HTTP_JWKS");
 const allowHttp = dev("BAE6_ALLOW_HTTP_SOURCES");
 
 function required(name: string) {
@@ -40,12 +41,6 @@ function required(name: string) {
   return v;
 }
 
-const issuers = JSON.parse(env.BAE6_EMBED_ISSUERS ?? "null") as Issuer[] | null;
-if (!Array.isArray(issuers)) {
-  throw new Error(
-    "BAE6_EMBED_ISSUERS must be a JSON array of {issuer,audience,jwksUri,organization,application}",
-  );
-}
 const configFile = env.BAE6_EMBED_CONFIG_FILE;
 const rawConfig =
   env.BAE6_EMBED_CONFIG ?? (configFile && readFileSync(configFile, "utf8"));
@@ -72,6 +67,25 @@ const aiToken = env.BAE6_AI_TOKEN?.trim();
 if (!aiTokenFile === !aiToken) {
   throw new Error("set exactly one of BAE6_AI_TOKEN_FILE or BAE6_AI_TOKEN");
 }
+const authn = new Authn({
+  baseUrl: required("BAE6_AUTHN_URL"),
+  credentials: readFileSync(
+    required("BAE6_AUTHN_CLIENT_SECRET_FILE"),
+    "utf8",
+  ).trim(),
+});
+const authorize = fromGuard(
+  tenantGuard({
+    authz: { baseUrl: required("BAE6_AUTHZ_URL"), application: "bae6-context" },
+    includeExecutionContext: true,
+    exchange: (subjectToken) =>
+      authn.exchangeToken({
+        subjectToken,
+        subjectTokenType: "jwt",
+        audience: "bae6-authz",
+      }),
+  }),
+);
 const port = int("PORT", 8080, 1, 65535);
 const maxInflight = int("BAE6_MAX_INFLIGHT", 16, 1, 10_000);
 const maxInflightPerOrganization = int(
@@ -171,11 +185,11 @@ const workers = Array.from({ length: workerCount }, () =>
 );
 
 const server = createEmbedApi({
-  verify: createVerifier(issuers, { allowHttpJwks }),
+  authorize,
   collections,
   index,
   queue,
-  principals: (who) => [principalOf(who)],
+  principals: (who) => [`${who.subjectType}:${who.subjectId}`],
   ping: async () => void (await pool.query("SELECT 1")),
   maxAclAgeMs,
   maxInflight,

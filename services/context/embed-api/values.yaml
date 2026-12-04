@@ -22,8 +22,9 @@ env:
   BAE6_EMBED_WORKERS: "1"
   BAE6_EMBED_DB_POOL_MAX: "10"
   BAE6_AI_URL: http://bae6-ai.bae6.svc.cluster.local
-  BAE6_EMBED_ISSUERS: >-
-    [{"issuer":"https://idp.example.invalid/","audience":"bae6-context-embed","jwksUri":"https://idp.example.invalid/.well-known/jwks.json","organization":"example","application":"example-app"}]
+  BAE6_AUTHN_URL: https://authn.example.invalid
+  BAE6_AUTHZ_URL: https://authz.example.invalid
+  BAE6_AUTHN_CLIENT_SECRET_FILE: /run/secrets/authn/authn-client-secret
   BAE6_EMBED_CONFIG: >-
     {"collections":[
     {"id":"kb","organization":"example","model":{"id":"replace-with-model","dimensions":1024},
@@ -40,6 +41,10 @@ envFromSecrets:
     secret: bae6-context-embed-api
     key: ai-token
 
+secretMounts:
+  - secret: bae6-context-embed-api-authn
+    mountPath: /run/secrets/authn
+
 serviceAccount:
   # S3 via EKS Pod Identity needs no annotation.
   annotations: {}
@@ -53,7 +58,7 @@ resources:
 
 networkPolicy:
   egress:
-    # pgvector Postgres, bae6-ai, S3 and the identity provider's JWKS; narrow per target.
+    # pgvector Postgres, bae6-ai, S3, authn and authz; narrow per target.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
