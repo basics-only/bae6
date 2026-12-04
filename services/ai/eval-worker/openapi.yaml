@@ -41,7 +41,7 @@ paths:
   /v1/eval-runs:
     post:
       operationId: createEvalRun
-      summary: Queue an eval run. Needs `eval-runs:write`.
+      summary: Queue an eval run. Needs `api:eval-runs-write`.
       description: |
         With an `Idempotency-Key`, a repeat of the same body returns the original run
         with `Idempotent-Replayed: true`; the same key with another body is
@@ -87,7 +87,7 @@ paths:
           $ref: "../../../contracts/openapi/common.yaml#/components/responses/Unavailable"
     get:
       operationId: listEvalRuns
-      summary: The organization's eval runs, newest first. Needs `eval-runs:read`.
+      summary: The organization's eval runs, newest first. Needs `api:eval-runs-read`.
       parameters:
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - name: status
@@ -118,7 +118,7 @@ paths:
   /v1/eval-runs/{id}:
     get:
       operationId: getEvalRun
-      summary: One eval run with its report. Needs `eval-runs:read`.
+      summary: One eval run with its report. Needs `api:eval-runs-read`.
       parameters:
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - $ref: "#/components/parameters/RunId"
@@ -140,7 +140,7 @@ paths:
   /v1/eval-runs/{id}/cancel:
     post:
       operationId: cancelEvalRun
-      summary: Cancel an eval run. Needs `eval-runs:write`.
+      summary: Cancel an eval run. Needs `api:eval-runs-write`.
       description: |
         A queued run becomes `cancelled` at once. A running run is told to stop and becomes
         `finished` with `stop: aborted` when its worker notices, normally within seconds.

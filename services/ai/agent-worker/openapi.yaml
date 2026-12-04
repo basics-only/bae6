@@ -41,7 +41,7 @@ paths:
   /v1/agent-runs:
     post:
       operationId: createAgentRun
-      summary: Queue a run. Needs `agent-runs:write`.
+      summary: Queue a run. Needs `api:agent-runs-write`.
       description: |
         With an `Idempotency-Key`, a repeat of the same body returns the original run
         with `Idempotent-Replayed: true`; the same key with another body is
@@ -87,7 +87,7 @@ paths:
           $ref: "../../../contracts/openapi/common.yaml#/components/responses/Unavailable"
     get:
       operationId: listAgentRuns
-      summary: The organization's runs, newest first. Needs `agent-runs:read`.
+      summary: The organization's runs, newest first. Needs `api:agent-runs-read`.
       parameters:
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - name: status
@@ -118,7 +118,7 @@ paths:
   /v1/agent-runs/{id}:
     get:
       operationId: getAgentRun
-      summary: One run with its receipts. Needs `agent-runs:read`.
+      summary: One run with its receipts. Needs `api:agent-runs-read`.
       parameters:
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - $ref: "#/components/parameters/RunId"
@@ -140,7 +140,7 @@ paths:
   /v1/agent-runs/{id}/cancel:
     post:
       operationId: cancelAgentRun
-      summary: Cancel a run. Needs `agent-runs:write`.
+      summary: Cancel a run. Needs `api:agent-runs-write`.
       description: |
         A queued run becomes `cancelled` at once. A running run is told to stop and becomes
         `finished` with `stop: aborted` when its worker notices, normally within seconds.
