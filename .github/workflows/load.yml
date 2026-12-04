@@ -8,9 +8,6 @@ on:
         type: choice
         options: [smoke, average, stress, spike, soak]
         default: smoke
-      orgs:
-        description: Organizations to spread users over (1-20)
-        default: "20"
       concurrency:
         description: Optional comma-separated users per row, overriding the profile
         default: ""
@@ -24,9 +21,7 @@ jobs:
     timeout-minutes: 60
     env:
       CONTAINER_RUNTIME: docker
-      PROFILE: context
       LOAD_PROFILE: ${{ inputs.profile }}
-      LOAD_ORGS: ${{ inputs.orgs }}
       LOAD_CONCURRENCY: ${{ inputs.concurrency }}
     defaults:
       run:
