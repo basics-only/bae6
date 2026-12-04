@@ -44,6 +44,12 @@ export interface Me {
   orgPath: string[];
 }
 
+export interface DelegationApplicationEntry {
+  tenantId: string;
+  clientApplicationId: string;
+  applicationId: string;
+}
+
 export class AuthnError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -335,5 +341,38 @@ export class Authn {
       throw invalidResponse();
     }
     return body.orgPath;
+  }
+
+  allowDelegationApplication(input: DelegationApplicationEntry): Promise<void> {
+    return this.#delegationApplication("PUT", input);
+  }
+
+  withdrawDelegationApplication(
+    input: DelegationApplicationEntry,
+  ): Promise<void> {
+    return this.#delegationApplication("DELETE", input);
+  }
+
+  async #delegationApplication(
+    method: "PUT" | "DELETE",
+    input: DelegationApplicationEntry,
+  ): Promise<void> {
+    const [tenant, client, application] = [
+      input.tenantId,
+      input.clientApplicationId,
+      input.applicationId,
+    ].map(encodeURIComponent);
+    const body = await this.#http.json(
+      method,
+      `/admin/tenants/${tenant}/delegation-applications/${client}/${application}`,
+    );
+    if (
+      !isObject(body) ||
+      body.tenantId !== input.tenantId ||
+      body.clientApplicationId !== input.clientApplicationId ||
+      body.applicationId !== input.applicationId
+    ) {
+      throw invalidResponse();
+    }
   }
 }

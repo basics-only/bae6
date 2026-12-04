@@ -347,3 +347,31 @@ class Authn:
         if not isinstance(stored, list) or not all(isinstance(p, str) for p in stored):
             raise _invalid_response()
         return stored
+
+    async def allow_delegation_application(
+        self, *, tenant_id: str, client_application_id: str, application_id: str
+    ) -> None:
+        await self._delegation_application("PUT", tenant_id, client_application_id, application_id)
+
+    async def withdraw_delegation_application(
+        self, *, tenant_id: str, client_application_id: str, application_id: str
+    ) -> None:
+        await self._delegation_application(
+            "DELETE", tenant_id, client_application_id, application_id
+        )
+
+    async def _delegation_application(
+        self, method: str, tenant_id: str, client_application_id: str, application_id: str
+    ) -> None:
+        body = await self._http.json(
+            method,
+            "/admin/tenants/"
+            f"{quote(tenant_id, safe='')}/delegation-applications/"
+            f"{quote(client_application_id, safe='')}/{quote(application_id, safe='')}",
+        )
+        if not isinstance(body, dict) or (
+            body.get("tenantId"),
+            body.get("clientApplicationId"),
+            body.get("applicationId"),
+        ) != (tenant_id, client_application_id, application_id):
+            raise _invalid_response()

@@ -88,6 +88,7 @@ services:
         write("token-client-placement", () => crypto.randomBytes(32).toString("base64url"));
         fs.copyFileSync("/keys/token-client-placement", "/authz/authn-placement-secret");
         fs.chownSync("/authz/authn-placement-secret", 1000, 1000);
+        write("token-client-delegation-admin", () => crypto.randomBytes(32).toString("base64url"));
         write("token-client-bae6-ai", () => crypto.randomBytes(32).toString("base64url"));
         fs.copyFileSync("/keys/token-client-bae6-ai", "/ai/authn-client-secret");
         fs.chownSync("/ai/authn-client-secret", 1000, 1000);

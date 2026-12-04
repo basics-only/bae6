@@ -5,6 +5,10 @@ import { createRemoteJWKSet, type JWTVerifyGetKey } from "jose";
 import pg from "pg";
 import { AUTHN_AUDIENCE, createBffRoutes } from "./bff.js";
 import { migrate } from "./db/migrate.js";
+import {
+  createDelegationApplicationRoutes,
+  DELEGATION_ADMIN_CLIENT,
+} from "./delegation-application-routes.js";
 import { parseTokenTargets } from "./exchange.js";
 import {
   activeSigner,
@@ -65,6 +69,7 @@ const sessionTtlSeconds = int(
 const HOST =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:(?!443$)[1-9][0-9]{0,4})?$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const ADMIN_CLIENTS = [PLACEMENT_CLIENT, DELEGATION_ADMIN_CLIENT];
 const tenantsByHost = new Map(
   required("BAE6_AUTHN_TENANT_HOSTS")
     .split(",")
@@ -93,8 +98,9 @@ const audiences = new Set(
 );
 if (audiences.size > 64 || ![...audiences].every((a) => SLUG.test(a)))
   throw new Error("BAE6_AUTHN_AUDIENCES must be up to 64 service slugs");
-if (audiences.has(PLACEMENT_CLIENT))
-  throw new Error(`${PLACEMENT_CLIENT} is reserved for the placement client`);
+for (const reserved of ADMIN_CLIENTS)
+  if (audiences.has(reserved))
+    throw new Error(`${reserved} is reserved for an admin client`);
 if (!audiences.has(AUTHN_AUDIENCE))
   throw new Error(
     `BAE6_AUTHN_AUDIENCES must include ${AUTHN_AUDIENCE}, the audience /auth/me bearer tokens need`,
@@ -149,8 +155,9 @@ const sessionClients = (env.BAE6_AUTHN_SESSION_CLIENTS ?? "")
   .filter(Boolean);
 if (sessionClients.length > 16 || !sessionClients.every((c) => SLUG.test(c)))
   throw new Error("BAE6_AUTHN_SESSION_CLIENTS must be up to 16 client slugs");
-if (sessionClients.includes(PLACEMENT_CLIENT))
-  throw new Error(`${PLACEMENT_CLIENT} is reserved for the placement client`);
+for (const reserved of ADMIN_CLIENTS)
+  if (sessionClients.includes(reserved))
+    throw new Error(`${reserved} is reserved for an admin client`);
 
 async function clientSecret(client: string): Promise<string | undefined> {
   let secret: string;
@@ -319,6 +326,10 @@ const tokens = createTokenRoutes({
   workloadKeys,
 });
 const placement = createPlacementRoutes({ db: pool, clientSecret });
+const delegationApplications = createDelegationApplicationRoutes({
+  db: pool,
+  clientSecret,
+});
 const server = createAuthnApi({
   ping: async () => void (await activeSigner(pool, signers)),
   requestTimeoutMs,
@@ -326,6 +337,7 @@ const server = createAuthnApi({
   routes: async (req, res, url) =>
     (await tokens(req, res, url)) ||
     (await placement(req, res, url)) ||
+    (await delegationApplications(req, res, url)) ||
     bff(req, res, url),
 });
 server.listen(port, "0.0.0.0", () => log({ msg: "listening", port }));
