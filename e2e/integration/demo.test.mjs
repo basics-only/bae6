@@ -4,15 +4,14 @@ import { workloadToken } from "../acme.mjs";
 
 const url = {
   oidc: "http://127.0.0.1:8085",
-  otherOidc: "http://127.0.0.1:8086",
   ai: "http://127.0.0.1:8081",
   data: "http://127.0.0.1:8082",
   embed: "http://127.0.0.1:8083",
   mcp: "http://127.0.0.1:8084",
 };
 
-async function token(sub, aud, scope, issuer = url.oidc) {
-  const res = await fetch(`${issuer}/token`, {
+async function token(sub, aud, scope) {
+  const res = await fetch(`${url.oidc}/token`, {
     method: "POST",
     body: JSON.stringify({ sub, aud, scope }),
   });
@@ -20,12 +19,11 @@ async function token(sub, aud, scope, issuer = url.oidc) {
   return (await res.json()).access_token;
 }
 
-async function call(base, method, path, { jwt, endUser, body } = {}) {
+async function call(base, method, path, { jwt, body } = {}) {
   const res = await fetch(`${base}${path}`, {
     method,
     headers: {
       ...(jwt ? { authorization: `Bearer ${jwt}` } : {}),
-      ...(endUser ? { "bae6-end-user-token": endUser } : {}),
       ...(body ? { "content-type": "application/json" } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -38,11 +36,9 @@ async function call(base, method, path, { jwt, endUser, body } = {}) {
 }
 
 const app = (aud, scope) => token("research-agent", aud, scope);
-const alice = () => token("alice", "bae6-context-embed", "");
 
 test("research agent finds approved content through embed, reads the source, asks the model and is metered", async () => {
-  const embed = await app("bae6-context-embed", "embed:read embed:write");
-  const as = { jwt: embed, endUser: await alice() };
+  const as = { jwt: await workloadToken("research-agent", "bae6-context") };
 
   assert.equal(
     (await call(url.embed, "PUT", "/v1/collections/kb", as)).status,
@@ -112,48 +108,19 @@ test("research agent finds approved content through embed, reads the source, ask
   assert.ok(Number(budget.body.spent) > spentBefore);
 });
 
-test("a user without an ACL entry gets no search hits", async () => {
-  const embed = await app("bae6-context-embed", "embed:read");
-  const mallory = await token("mallory", "bae6-context-embed", "");
+test("a caller without an ACL entry gets no search hits", async () => {
+  const query = { body: { query: "expense reimbursement" } };
   const control = await call(url.embed, "POST", "/v1/collections/kb/search", {
-    jwt: embed,
-    endUser: await alice(),
-    body: { query: "expense reimbursement" },
+    jwt: await workloadToken("research-agent", "bae6-context"),
+    ...query,
   });
   assert.ok(control.body.hits.length > 0);
   const hits = await call(url.embed, "POST", "/v1/collections/kb/search", {
-    jwt: embed,
-    endUser: mallory,
-    body: { query: "expense reimbursement" },
+    jwt: await workloadToken("embed-worker", "bae6-context"),
+    ...query,
   });
   assert.equal(hits.status, 200);
   assert.deepEqual(hits.body.hits, []);
-});
-
-test("another organization cannot see the collection", async () => {
-  const own = {
-    jwt: await token("agent", "bae6-context-embed", "embed:read"),
-    body: { query: "x" },
-  };
-  assert.equal(
-    (await call(url.embed, "POST", "/v1/collections/kb/search", own)).status,
-    200,
-  );
-  const embed = await token(
-    "agent",
-    "bae6-context-embed",
-    "embed:read",
-    url.otherOidc,
-  );
-  assert.equal(
-    (
-      await call(url.embed, "POST", "/v1/collections/kb/search", {
-        jwt: embed,
-        body: { query: "x" },
-      })
-    ).status,
-    404,
-  );
 });
 
 test("calls without a valid token, scope or audience are refused", async () => {
@@ -177,6 +144,18 @@ test("calls without a valid token, scope or audience are refused", async () => {
       })
     ).status,
     401,
+  );
+  assert.equal(
+    (await call(url.embed, "PUT", "/v1/collections/kb")).status,
+    401,
+  );
+  assert.equal(
+    (
+      await call(url.embed, "PUT", "/v1/collections/kb", {
+        jwt: await workloadToken("embed-worker", "bae6-context"),
+      })
+    ).status,
+    403,
   );
   assert.equal(
     (

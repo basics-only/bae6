@@ -266,18 +266,6 @@ services:
     ports:
       - "127.0.0.1:8085:8080"
 
-  mock-oidc-other:
-    image: localhost/bae6-mock-oidc:dev
-    build:
-      context: ..
-      dockerfile: deploy/dev/mock-oidc/Dockerfile
-    profiles: [context, all]
-    environment:
-      NODE_ENV: development
-      MOCK_OIDC_ISSUER: http://mock-oidc-other:8080
-    ports:
-      - "127.0.0.1:8086:8080"
-
   mock-cloud:
     image: localhost/bae6-mock-cloud:dev
     build:
@@ -408,20 +396,24 @@ services:
       BAE6_EMBED_DATABASE_URL: postgres://embed:${EMBED_DB_PASSWORD:-dev-only-embed}@postgres:5432/embed
       BAE6_AI_URL: http://ai-gateway:8080
       BAE6_AI_TOKEN_FILE: /tokens/ai
-      BAE6_EMBED_ISSUERS: >-
-        [{"issuer":"http://mock-oidc:8080","audience":"bae6-context-embed","jwksUri":"http://mock-oidc:8080/.well-known/jwks.json","organization":"example","application":"demo"},{"issuer":"http://mock-oidc-other:8080","audience":"bae6-context-embed","jwksUri":"http://mock-oidc-other:8080/.well-known/jwks.json","organization":"other","application":"demo"}]
+      BAE6_AUTHN_URL: http://authn:8080
+      BAE6_AUTHN_CLIENT_SECRET_FILE: /run/secrets/authn/authn-client-secret
+      BAE6_AUTHZ_URL: http://authz-api:8080
       BAE6_EMBED_CONFIG: >-
-        {"collections":[{"id":"kb","organization":"example","model":{"id":"embed-mock","dimensions":64},
+        {"collections":[{"id":"kb","organization":"acme","model":{"id":"embed-mock","dimensions":64},
         "source":{"region":"us-east-1","bucket":"docs","prefix":"example/","endpoint":"http://mock-cloud:8080"},
-        "acl":[{"prefix":"","principals":["user:alice"]}]}]}
+        "acl":[{"prefix":"","principals":["workload:prn_d0000000000000000000000000000002"]}]}]}
     volumes:
       - tokens:/tokens:ro
+      - context-authn:/run/secrets/authn:ro
     ports:
       - "127.0.0.1:8083:8080"
     depends_on:
       postgres: {condition: service_healthy}
       ai-gateway: {condition: service_healthy}
       token-minter: {condition: service_healthy}
+      authn: {condition: service_healthy}
+      authz-api: {condition: service_healthy}
       mock-cloud: {condition: service_started}
 
   mcp-registry:

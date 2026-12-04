@@ -746,6 +746,12 @@ importers:
 
   services/context/embed-api:
     dependencies:
+      '@bae6/authn':
+        specifier: workspace:*
+        version: link:../../../packages/authn/ts
+      '@bae6/authz':
+        specifier: workspace:*
+        version: link:../../../packages/authz/ts
       '@bae6/context-data':
         specifier: workspace:*
         version: link:../../../packages/context/data
@@ -758,9 +764,6 @@ importers:
       '@bae6/context-embed-pgvector':
         specifier: workspace:*
         version: link:../../../packages/context/embed-pgvector
-      jose:
-        specifier: 'catalog:'
-        version: 6.2.14
       pg:
         specifier: 'catalog:'
         version: 8.23.1

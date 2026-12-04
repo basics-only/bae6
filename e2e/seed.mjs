@@ -58,7 +58,9 @@ await expect(
   send(authz, admin, "PUT", "/v1/tenant/units/context/ceilings/access"),
 );
 const unitOf = (resource) =>
-  resource.startsWith("dataset:") || resource === "api:context-data-sources"
+  resource.startsWith("dataset:") ||
+  resource.startsWith("document:") ||
+  resource.startsWith("api:context-")
     ? "context"
     : "ai";
 
@@ -73,6 +75,8 @@ const grants = {
   "model:embed-mock": [alice.subject, embedWorker],
   "api:context-data-sources": [researchAgent],
   "dataset:docs": [researchAgent],
+  "document:kb": [researchAgent, embedWorker],
+  "api:context-embed-write": [researchAgent],
 };
 for (const [resource, subjects] of Object.entries(grants)) {
   const [resourceType, resourceId] = resource.split(":");

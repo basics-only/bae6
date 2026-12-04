@@ -8,14 +8,15 @@ info:
     source, one embedding model and the access rules that decide who may read which keys.
     Callers name a collection by ID; they never supply sources, models or principals.
 
-    **Identity.** The workload is identified by its bearer token. The organization comes from
-    the token issuer's configuration, never from claims or bodies. With
-    `Bae6-End-User-Token` the user becomes the subject; both tokens must map to the same
-    organization and application, else `401`. Scopes always come from the workload token:
-    `embed:read` for search and reading syncs, `embed:write` for everything else.
+    **Identity.** The caller presents its own bae6-authn token for the `bae6-context`
+    audience; the organization is the token's tenant, never a claim in a body. Search and
+    reading syncs need access to the collection as a `document` resource; creating a
+    collection, syncing and deleting documents need the `context-embed-write` api resource,
+    else `403`. `Bae6-End-User-Token` is refused with `400`.
 
-    **Tenancy.** A collection of another organization is `404 not_found`, the same as one
-    that does not exist.
+    **Tenancy.** A collection of another organization, or one that does not exist, is `403`
+    unless the caller holds the `document` grant; a granted id with no collection in the
+    caller's organization is `404 not_found`.
 
     **Access.** Search ranks only documents whose recorded access rules include the verified
     subject (ADR-0005). Rules are captured at sync time; a document whose rules were last
@@ -44,13 +45,12 @@ paths:
   /v1/collections/{collectionId}:
     put:
       operationId: createCollection
-      summary: Provisions the configured collection's storage. Needs `embed:write`.
+      summary: Provisions the configured collection's storage. Needs the write grant.
       description: |
         Idempotent. Fails with `409 conflict` when the collection already holds vectors from a
         different model or size: a model change needs a new collection.
       parameters:
         - $ref: "#/components/parameters/CollectionId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       responses:
         "200":
@@ -74,13 +74,12 @@ paths:
   /v1/collections/{collectionId}/syncs:
     post:
       operationId: startSync
-      summary: Queues a sync of the source, or of the keys under `prefix`. Needs `embed:write`.
+      summary: Queues a sync of the source, or of the keys under `prefix`. Needs the write grant.
       description: |
         `prefix` also bounds which indexed documents may be removed. Re-syncing a single key
         is a sync with that key as the prefix; it also covers keys that extend it.
       parameters:
         - $ref: "#/components/parameters/CollectionId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       requestBody:
         content:
@@ -111,7 +110,7 @@ paths:
   /v1/collections/{collectionId}/syncs/{syncId}:
     get:
       operationId: getSync
-      summary: A sync's state and, once finished, its result. Needs `embed:read`.
+      summary: A sync's state and, once finished, its result. Needs the `document` grant.
       parameters:
         - $ref: "#/components/parameters/CollectionId"
         - name: syncId
@@ -120,7 +119,6 @@ paths:
           schema:
             type: string
             format: uuid
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       responses:
         "200":
@@ -142,13 +140,12 @@ paths:
   /v1/collections/{collectionId}/search:
     post:
       operationId: search
-      summary: The chunks nearest to the query that the caller may read. Needs `embed:read`.
+      summary: The chunks nearest to the query that the caller may read. Needs the `document` grant.
       description: |
         Exact nearest-neighbour search. Each hit cites its document, revision and the character
         span of the chunk. Safe to retry: nothing is written.
       parameters:
         - $ref: "#/components/parameters/CollectionId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       requestBody:
         required: true
@@ -180,7 +177,7 @@ paths:
   /v1/collections/{collectionId}/documents:
     delete:
       operationId: deleteDocument
-      summary: Removes one document from the index at once. Needs `embed:write`.
+      summary: Removes one document from the index at once. Needs the write grant.
       description: |
         Deletes from the index, not the source: a later sync indexes the object again while it
         exists. Idempotent; an unknown key is also `204`.
@@ -193,7 +190,6 @@ paths:
             type: string
             minLength: 1
             maxLength: 1024
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       responses:
         "204":
@@ -222,13 +218,6 @@ components:
       schema:
         type: string
         pattern: "^[a-z0-9][a-z0-9._-]{0,63}$"
-    EndUserToken:
-      name: Bae6-End-User-Token
-      in: header
-      description: Optional verified user token; the user becomes the subject.
-      schema:
-        type: string
-        maxLength: 8192
   responses:
     Conflict:
       description: The request conflicts with the collection's stored state.
