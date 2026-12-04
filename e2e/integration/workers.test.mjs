@@ -10,15 +10,6 @@ const url = {
   gateway: "http://127.0.0.1:8089",
 };
 
-async function token(sub, aud, scope) {
-  const res = await fetch(`${url.oidc}/token`, {
-    method: "POST",
-    body: JSON.stringify({ sub, aud, scope }),
-  });
-  assert.equal(res.status, 200);
-  return (await res.json()).access_token;
-}
-
 async function call(base, method, path, { jwt, body } = {}) {
   const res = await fetch(`${base}${path}`, {
     method,
@@ -49,11 +40,7 @@ async function finished(base, path, jwt) {
 }
 
 test("an agent run is queued, answered by the model and readable afterwards", async () => {
-  const jwt = await token(
-    "research-agent",
-    "bae6-ai-agents",
-    "agent-runs:write agent-runs:read",
-  );
+  const jwt = await workloadToken("research-agent", "agent-worker");
   const created = await call(url.agent, "POST", "/v1/agent-runs", {
     jwt,
     body: { task: "summarize the handbook", model: "chat-mock" },
@@ -69,15 +56,19 @@ test("an agent run is queued, answered by the model and readable afterwards", as
   assert.ok(run.tokens > 0);
 });
 
-test("agent runs refuse a missing scope and a wrong audience", async () => {
-  const readOnly = await token("viewer", "bae6-ai-agents", "agent-runs:read");
+test("agent runs refuse a missing grant and a wrong audience", async () => {
+  const readOnly = await workloadToken("embed-worker", "agent-worker");
   const body = { task: "x", model: "chat-mock" };
   assert.equal(
     (await call(url.agent, "POST", "/v1/agent-runs", { jwt: readOnly, body }))
       .status,
     403,
   );
-  const other = await token("viewer", "bae6-ai-evals", "agent-runs:write");
+  assert.equal(
+    (await call(url.agent, "GET", "/v1/agent-runs", { jwt: readOnly })).status,
+    200,
+  );
+  const other = await workloadToken("research-agent", "eval-worker");
   assert.equal(
     (await call(url.agent, "POST", "/v1/agent-runs", { jwt: other, body }))
       .status,
@@ -90,11 +81,7 @@ test("agent runs refuse a missing scope and a wrong audience", async () => {
 });
 
 test("an eval run scores every case and reports the mean", async () => {
-  const jwt = await token(
-    "evaluator",
-    "bae6-ai-evals",
-    "eval-runs:write eval-runs:read",
-  );
+  const jwt = await workloadToken("research-agent", "eval-worker");
   const created = await call(url.eval, "POST", "/v1/eval-runs", {
     jwt,
     body: {

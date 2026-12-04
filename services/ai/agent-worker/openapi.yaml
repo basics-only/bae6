@@ -7,12 +7,13 @@ info:
     A run is queued, executed by a worker replica, and recorded with a receipt for every
     tool call. Poll `GET /v1/agent-runs/{id}`; there is no callback.
 
-    **Identity and tenancy.** As for the gateway: the workload's bearer token identifies it,
-    and the organization and application come from the issuer configuration. A deployment
-    serves one organization; it starts only if every issuer maps to the same one. A run of
-    another organization is `404 not_found`.
+    **Identity and tenancy.** The caller's bae6-authn token for audience `agent-worker`
+    identifies it; the organization and application come from its authz execution context.
+    A run of another organization is `404 not_found`. `Bae6-End-User-Token` is refused with
+    `400 invalid_request`.
 
-    **Scopes.** `agent-runs:write` submits and cancels; `agent-runs:read` reads and lists.
+    **Grants.** The caller needs `api:agent-runs-write` to submit and cancel, and
+    `api:agent-runs-read` to read and list.
 
     **Bounds.** Limits in a request may only lower the deployment's ceilings; a value above
     a ceiling is `400 invalid_request`, never clamped. The queue holds at most a configured
@@ -40,13 +41,12 @@ paths:
   /v1/agent-runs:
     post:
       operationId: createAgentRun
-      summary: Queue a run. Needs `agent-runs:write`.
+      summary: Queue a run. Needs `api:agent-runs-write`.
       description: |
         With an `Idempotency-Key`, a repeat of the same body returns the original run
         with `Idempotent-Replayed: true`; the same key with another body is
         `409 idempotency_key_reused`.
       parameters:
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/IdempotencyKey"
       requestBody:
@@ -87,9 +87,8 @@ paths:
           $ref: "../../../contracts/openapi/common.yaml#/components/responses/Unavailable"
     get:
       operationId: listAgentRuns
-      summary: The organization's runs, newest first. Needs `agent-runs:read`.
+      summary: The organization's runs, newest first. Needs `api:agent-runs-read`.
       parameters:
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - name: status
           in: query
@@ -119,9 +118,8 @@ paths:
   /v1/agent-runs/{id}:
     get:
       operationId: getAgentRun
-      summary: One run with its receipts. Needs `agent-runs:read`.
+      summary: One run with its receipts. Needs `api:agent-runs-read`.
       parameters:
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - $ref: "#/components/parameters/RunId"
       responses:
@@ -142,13 +140,12 @@ paths:
   /v1/agent-runs/{id}/cancel:
     post:
       operationId: cancelAgentRun
-      summary: Cancel a run. Needs `agent-runs:write`.
+      summary: Cancel a run. Needs `api:agent-runs-write`.
       description: |
         A queued run becomes `cancelled` at once. A running run is told to stop and becomes
         `finished` with `stop: aborted` when its worker notices, normally within seconds.
         Cancelling a finished run changes nothing and returns it.
       parameters:
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - $ref: "#/components/parameters/RunId"
       responses:
@@ -171,13 +168,6 @@ components:
     bearer:
       $ref: "../../../contracts/openapi/common.yaml#/components/securitySchemes/bearer"
   parameters:
-    EndUserToken:
-      name: Bae6-End-User-Token
-      in: header
-      description: Optional verified user token; the user becomes the run's submitter.
-      schema:
-        type: string
-        maxLength: 8192
     RunId:
       name: id
       in: path
