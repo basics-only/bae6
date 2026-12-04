@@ -12,8 +12,9 @@ info:
     access to the named source as a `dataset` resource (`GET /v1/sources` needs the
     `context-data-sources` api resource), else `403`. `Bae6-End-User-Token` is refused with `400`.
 
-    **Tenancy.** A source of another organization is `404 not_found`, the same as one that
-    does not exist.
+    **Tenancy.** A source of another organization, or one that does not exist, is `403` unless
+    the caller holds the `dataset` grant; a granted id with no source in the caller's
+    organization is `404 not_found`.
 
     **Access.** Each query result says whether the source saw the service's own credential
     (`service_principal`) or the caller's token for that source (`delegated`). A delegated
