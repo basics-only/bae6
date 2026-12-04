@@ -4,7 +4,7 @@ COMPOSE = $(CONTAINER_RUNTIME) compose -f deploy/compose.yaml --profile $(PROFIL
 
 export BAE6_CONTAINER_RUNTIME = $(CONTAINER_RUNTIME)
 
-.PHONY: install format lint typecheck test db-test model-test migrate integration demo up down tenant seed
+.PHONY: install format lint typecheck test db-test model-test migrate integration demo faults up down tenant seed
 
 install:
 	pnpm install --frozen-lockfile
@@ -37,6 +37,10 @@ integration:
 
 demo: seed
 	node --test e2e/integration/demo.test.mjs e2e/integration/workers.test.mjs e2e/integration/console.test.mjs
+
+# Stops OpenFGA, authn and Postgres in turn, so run it last.
+faults:
+	node --test e2e/integration/faults.test.mjs
 
 # Each package's database-backed tests get a fresh database, apart from the ones the running services use.
 DB_TESTS = services/authn/api:authn_test:test \

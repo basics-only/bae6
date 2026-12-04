@@ -35,6 +35,7 @@ jobs:
       - run: make db-test
       - run: make integration
       - run: make demo
+      - run: make faults
       - if: failure()
         run: docker compose -f deploy/compose.yaml --profile all logs --no-color --tail 100
       - if: always()
