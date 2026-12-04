@@ -117,6 +117,34 @@ test("exchangeToken maps OAuth errors without leaking tokens and never retries",
   }
 });
 
+test("exchangeToken retries a 503 and gives up after a bounded number of attempts", async () => {
+  const ok = {
+    access_token: "tok",
+    token_type: "Bearer",
+    expires_in: 300,
+  };
+  const withStatuses = (statuses: number[]) => {
+    let calls = 0;
+    const authn = new Authn({
+      baseUrl: "http://authn.invalid",
+      credentials: SECRET,
+      fetch: async () => {
+        const status = statuses[calls++] ?? 503;
+        return Response.json(status === 200 ? ok : {}, { status });
+      },
+    });
+    return { authn, calls: () => calls };
+  };
+
+  const recovering = withStatuses([503, 200]);
+  assert.equal((await exchange(recovering.authn)).accessToken, "tok");
+  assert.equal(recovering.calls(), 2);
+
+  const down = withStatuses([]);
+  await assert.rejects(exchange(down.authn), AuthnApiError);
+  assert.equal(down.calls(), 3);
+});
+
 test("exchangeToken rejects a success response that is not a bearer token", async () => {
   const s = await serve(200, {
     access_token: "tok",

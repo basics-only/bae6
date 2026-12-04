@@ -227,6 +227,7 @@ class Authn:
         body = await self._http.json(
             "POST",
             "/auth/token",
+            retry=True,
             form={
                 "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
                 "subject_token": subject_token,

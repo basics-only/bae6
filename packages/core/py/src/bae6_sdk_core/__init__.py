@@ -117,6 +117,7 @@ class Transport:
         headers: dict[str, str] | None = None,
         params: Params = None,
         idempotency_key: str | None = None,
+        retry: bool = False,
     ) -> Any:
         """The parsed JSON of a 2xx response, or None when the body is not JSON."""
         response = await self.raw(
@@ -127,6 +128,7 @@ class Transport:
             headers=headers,
             params=params,
             idempotency_key=idempotency_key,
+            retry=retry,
         )
         return parse_json(response.content)
 
@@ -140,12 +142,14 @@ class Transport:
         headers: dict[str, str] | None = None,
         params: Params = None,
         idempotency_key: str | None = None,
+        retry: bool = False,
     ) -> httpx.Response:
         """Any 2xx response; retries idempotent requests on 502/503/504, timeouts and dropped connections.
 
         `form` is sent as application/x-www-form-urlencoded instead of a JSON `body`.
+        `retry` marks a POST that is safe to repeat.
         """
-        idempotent = method == "GET" or idempotency_key is not None
+        idempotent = method == "GET" or idempotency_key is not None or retry
         attempts = self._max_retries + 1 if idempotent else 1
         extra = dict(headers or {})
         if idempotency_key is not None:

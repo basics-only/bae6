@@ -221,6 +221,7 @@ export class Authn {
       );
     }
     const body = await this.#http.json("POST", "/auth/token", {
+      retry: true,
       form: {
         grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
         subject_token: input.subjectToken,
