@@ -265,12 +265,13 @@ test("each worker gets its own credentials and falls back to the gateway's", asy
     evalRunsUrl: url,
     credentials: "gateway-token",
     agentRunsCredentials: "agent-token",
+    evalRunsCredentials: () => "eval-token",
   });
   reply = json(200, { data: [], nextCursor: null });
   await split.listAgentRuns();
   assert.equal(seen.authorization, "Bearer agent-token");
   await split.listEvalRuns();
-  assert.equal(seen.authorization, "Bearer gateway-token");
+  assert.equal(seen.authorization, "Bearer eval-token");
   reply = json(200, { id: "c", model: "m", choices: [], usage });
   await split.chat(req);
   assert.equal(seen.authorization, "Bearer gateway-token");

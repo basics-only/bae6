@@ -258,12 +258,14 @@ def test_each_worker_gets_its_own_credentials_and_falls_back_to_the_gateways() -
             agent_runs_url="http://worker/",
             eval_runs_url="http://evals/",
             agent_runs_credentials="agent-token",
+            eval_runs_credentials=lambda: "eval-token",
         ) as ai:
             await ai.list_agent_runs()
             await ai.list_eval_runs()
+            await ai.credentials()
 
     asyncio.run(go())
-    assert seen == ["Bearer agent-token", "Bearer gateway-token"]
+    assert seen == ["Bearer agent-token", "Bearer eval-token", "Bearer gateway-token"]
 
 
 def test_eval_runs_go_to_the_eval_worker_and_accept_its_202() -> None:
