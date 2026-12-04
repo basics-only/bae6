@@ -36,9 +36,7 @@ integration:
 	BAE6_API_URL=http://localhost:8080 OPENFGA_API_URL=http://localhost:8180 pnpm --filter @bae6/authz test:integration
 
 demo: seed
-	node --test e2e/integration/demo.test.mjs e2e/integration/workers.test.mjs e2e/integration/console.test.mjs e2e/integration/orgs.test.mjs
-
-ORGS_OVERRIDE = e2e/orgs/compose.generated.json
+	node --test e2e/integration/demo.test.mjs e2e/integration/workers.test.mjs e2e/integration/console.test.mjs
 
 # Each package's database-backed tests get a fresh database, apart from the ones the running services use.
 DB_TESTS = services/authn/api:authn_test:test \
@@ -63,8 +61,7 @@ up:
 	$(COMPOSE) up -d --wait postgres
 	$(COMPOSE) exec -T postgres sh /docker-entrypoint-initdb.d/init.sh
 	grep -qs '^BAE6_TENANT_STORE_ID=' $(TENANT_ENV) || $(MAKE) tenant
-	$(COMPOSE) config --format json | node e2e/orgs/compose.mjs > $(ORGS_OVERRIDE)
-	$(COMPOSE) -f deploy/compose/authz-tenant.yaml -f $(ORGS_OVERRIDE) up --build -d --wait
+	$(COMPOSE) -f deploy/compose/authz-tenant.yaml up --build -d --wait
 	if [ "$(PROFILE)" = all ]; then $(MAKE) seed; fi
 
 # Once per stack: the acme tenant's OpenFGA store, whose ids authz and authn read from deploy/.env.

@@ -709,6 +709,12 @@ importers:
 
   services/context/data-api:
     dependencies:
+      '@bae6/authn':
+        specifier: workspace:*
+        version: link:../../../packages/authn/ts
+      '@bae6/authz':
+        specifier: workspace:*
+        version: link:../../../packages/authz/ts
       '@bae6/context-data':
         specifier: workspace:*
         version: link:../../../packages/context/data
@@ -721,9 +727,6 @@ importers:
       '@bae6/context-data-s3':
         specifier: workspace:*
         version: link:../../../packages/context/data-s3
-      jose:
-        specifier: 'catalog:'
-        version: 6.2.14
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

@@ -113,6 +113,11 @@ spec:
               mountPath: /var/run/secrets/aws
               readOnly: true
             {{- end }}
+            {{- range $i, $m := .Values.secretMounts }}
+            - name: secret-{{ $i }}
+              mountPath: {{ $m.mountPath }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
@@ -125,4 +130,9 @@ spec:
                   audience: {{ .Values.webIdentity.audience | quote }}
                   expirationSeconds: 3600
                   path: token
+        {{- end }}
+        {{- range $i, $m := .Values.secretMounts }}
+        - name: secret-{{ $i }}
+          secret:
+            secretName: {{ $m.secret }}
         {{- end }}

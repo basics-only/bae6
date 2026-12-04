@@ -48,7 +48,6 @@ const userTokens = async (i) => {
   const issuer = orgIssuer(oidc, org);
   return {
     org,
-    data: await token(issuer, `load-${i}`, "bae6-context-data", "data:read"),
     ai: await token(issuer, `load-${i}`, "bae6-ai", "ai:invoke"),
     embed: await token(oidc, `load-${i}`, "bae6-context-embed", "embed:read"),
   };
@@ -79,14 +78,6 @@ const scenarios = {
       body: JSON.stringify({ query: "expense reimbursement", limit: 5 }),
       signal: signal(),
     }),
-  read: (t) =>
-    fetch(
-      `http://127.0.0.1:8082/v1/sources/docs/objects/content?key=${t.org}/handbook.txt`,
-      {
-        headers: { authorization: `Bearer ${t.data}` },
-        signal: signal(),
-      },
-    ),
 };
 
 const pct = (sorted, p) =>

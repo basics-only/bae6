@@ -12,7 +12,7 @@ import {
 } from "@bae6/context-data";
 import { SOURCE_ID } from "./config.js";
 import { envelope, HttpError, readJson, send } from "./http.js";
-import { type Identity, identify, type Verifier } from "./identity.js";
+import type { Authorize } from "./identity.js";
 
 export type Source = QuerySource | ObjectSource;
 
@@ -24,7 +24,7 @@ export interface BoundSource {
 }
 
 export interface DataApiDeps {
-  verify: Verifier;
+  authorize: Authorize;
   sources: readonly BoundSource[];
   maxInflight: number;
   /** Below maxInflight, so one organization cannot take a whole replica. */
@@ -253,41 +253,54 @@ export function createDataApi(deps: DataApiDeps) {
     }
     if (!path.startsWith("/v1/")) throw notFound();
 
-    let who: (Identity & { workloadId?: string }) | null;
-    try {
-      who = await identify(
-        deps.verify,
-        req.headers.authorization,
-        header(req, "bae6-end-user-token"),
-      );
-    } catch (err) {
-      log({ msg: "identity_unavailable", error: (err as Error).name });
+    if (header(req, "bae6-end-user-token") !== undefined) {
       throw new HttpError(
-        503,
-        "unavailable",
-        "Identity provider unavailable.",
-        5,
+        400,
+        "invalid_request",
+        "Bae6-End-User-Token is not accepted; call with the user's own bae6 token.",
       );
     }
-    if (!who) {
+    const listing = req.method === "GET" && path === "/v1/sources";
+    const m = listing ? null : ROUTE.exec(path);
+    const op = m?.[2];
+    if (
+      !listing &&
+      (!m || !op || req.method !== (op === "query" ? "POST" : "GET"))
+    ) {
+      throw notFound();
+    }
+    let id = "";
+    if (m) {
+      try {
+        id = decodeURIComponent(m[1] as string);
+      } catch {
+        throw notFound();
+      }
+      if (!SOURCE_ID.test(id)) throw notFound();
+    }
+    const decision = await deps.authorize(
+      req.headers.authorization,
+      listing
+        ? { resourceType: "api", resourceId: "context-data-sources" }
+        : { resourceType: "dataset", resourceId: id },
+    );
+    if (!decision.allowed) {
       throw new HttpError(
-        401,
-        "unauthenticated",
-        "Missing or invalid credentials.",
+        decision.status,
+        decision.code,
+        decision.message,
+        decision.status === 503 ? 5 : undefined,
       );
     }
+    const { who } = decision;
     Object.assign(access, {
       organizationId: who.organizationId,
       applicationId: who.applicationId,
       subjectId: who.subjectId,
-      ...(who.workloadId ? { workloadId: who.workloadId } : {}),
     });
-    if (!who.scopes.includes("data:read")) {
-      throw new HttpError(403, "forbidden", "Missing scope data:read.");
-    }
     const org = byOrg.get(who.organizationId);
 
-    if (req.method === "GET" && path === "/v1/sources") {
+    if (listing) {
       admit(res, who.organizationId);
       const bounds = [...(org?.values() ?? [])];
       const opened = await Promise.allSettled(bounds.map(open));
@@ -301,20 +314,9 @@ export function createDataApi(deps: DataApiDeps) {
       });
     }
 
-    const m = ROUTE.exec(path);
-    const op = m?.[2];
-    if (!m || !op || req.method !== (op === "query" ? "POST" : "GET")) {
-      throw notFound();
-    }
-    let id: string;
-    try {
-      id = decodeURIComponent(m[1] as string);
-    } catch {
-      throw notFound();
-    }
     // Another organization's source is indistinguishable from a missing one (ADR-0002).
-    const bound = SOURCE_ID.test(id) ? org?.get(id) : undefined;
-    if (!bound) throw notFound();
+    const bound = org?.get(id);
+    if (!bound || !op) throw notFound();
     Object.assign(access, { sourceId: bound.id, operation: op });
 
     // A slow body must not hold a slot, so it is read before one is taken.

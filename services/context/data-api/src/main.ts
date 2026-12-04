@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
+import { Authn } from "@bae6/authn";
+import { tenantGuard } from "@bae6/authz/middleware";
 import { createDatabricksSource } from "@bae6/context-data-databricks";
 import { createPostgresSource } from "@bae6/context-data-postgres";
 import { awsCredentials, createS3Source } from "@bae6/context-data-s3";
 import { lazy, parseConfig, type SourceConfig } from "./config.js";
-import { createVerifier, type Issuer } from "./identity.js";
+import { fromGuard } from "./identity.js";
 import { type BoundSource, createDataApi, type Source } from "./server.js";
 
 const env = process.env;
@@ -26,15 +28,32 @@ const dev = (name: string) => {
   if (on) log({ msg: "insecure_dev_flag", flag: name });
   return on;
 };
-const allowHttpJwks = dev("BAE6_ALLOW_HTTP_JWKS");
 const allowHttp = dev("BAE6_ALLOW_HTTP_SOURCES");
 
-const issuers = JSON.parse(env.BAE6_DATA_ISSUERS ?? "null") as Issuer[] | null;
-if (!Array.isArray(issuers)) {
-  throw new Error(
-    "BAE6_DATA_ISSUERS must be a JSON array of {issuer,audience,jwksUri,organization,application}",
-  );
+function required(name: string) {
+  const value = env[name];
+  if (!value) throw new Error(`${name} is required`);
+  return value;
 }
+const authn = new Authn({
+  baseUrl: required("BAE6_AUTHN_URL"),
+  credentials: readFileSync(
+    required("BAE6_AUTHN_CLIENT_SECRET_FILE"),
+    "utf8",
+  ).trim(),
+});
+const authorize = fromGuard(
+  tenantGuard({
+    authz: { baseUrl: required("BAE6_AUTHZ_URL"), application: "bae6-context" },
+    includeExecutionContext: true,
+    exchange: (subjectToken) =>
+      authn.exchangeToken({
+        subjectToken,
+        subjectTokenType: "jwt",
+        audience: "bae6-authz",
+      }),
+  }),
+);
 const configFile = env.BAE6_DATA_CONFIG_FILE;
 const rawConfig =
   env.BAE6_DATA_CONFIG ?? (configFile && readFileSync(configFile, "utf8"));
@@ -124,7 +143,7 @@ async function opening(c: SourceConfig): Promise<Source> {
 }
 
 const server = createDataApi({
-  verify: createVerifier(issuers, { allowHttpJwks }),
+  authorize,
   sources,
   maxInflight,
   maxInflightPerOrganization,

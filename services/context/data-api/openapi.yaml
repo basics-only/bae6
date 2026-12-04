@@ -7,14 +7,14 @@ info:
     Sources are configured by the operator, each bound to one organization. Callers name a
     source by ID; they never supply connection strings, hosts, buckets or credentials.
 
-    **Identity.** The workload is identified by its bearer token. The organization comes from
-    the token issuer's configuration, never from claims or bodies. With
-    `Bae6-End-User-Token` the user becomes the subject; both tokens must map to the same
-    organization and application, else `401`. Scopes always come from the workload token;
-    every endpoint needs `data:read`.
+    **Identity.** The caller presents its own bae6-authn token for the `bae6-context`
+    audience; the organization is the token's tenant, never a claim in a body. A request needs
+    access to the named source as a `dataset` resource (`GET /v1/sources` needs the
+    `context-data-sources` api resource), else `403`. `Bae6-End-User-Token` is refused with `400`.
 
-    **Tenancy.** A source of another organization is `404 not_found`, the same as one that
-    does not exist.
+    **Tenancy.** A source of another organization, or one that does not exist, is `403` unless
+    the caller holds the `dataset` grant; a granted id with no source in the caller's
+    organization is `404 not_found`.
 
     **Access.** Each query result says whether the source saw the service's own credential
     (`service_principal`) or the caller's token for that source (`delegated`). A delegated
@@ -42,7 +42,6 @@ paths:
       operationId: listSources
       summary: The caller's organization's sources and what each supports.
       parameters:
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       responses:
         "200":
@@ -67,7 +66,6 @@ paths:
         Safe to retry: nothing is written.
       parameters:
         - $ref: "#/components/parameters/SourceId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "#/components/parameters/SourceToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
       requestBody:
@@ -105,7 +103,6 @@ paths:
       summary: One page of objects on an object source, in key order.
       parameters:
         - $ref: "#/components/parameters/SourceId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - name: prefix
           in: query
@@ -142,7 +139,6 @@ paths:
       summary: One object's metadata.
       parameters:
         - $ref: "#/components/parameters/SourceId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - $ref: "#/components/parameters/Key"
         - $ref: "#/components/parameters/VersionId"
@@ -173,7 +169,6 @@ paths:
       summary: One object's bytes, or an inclusive byte range of them.
       parameters:
         - $ref: "#/components/parameters/SourceId"
-        - $ref: "#/components/parameters/EndUserToken"
         - $ref: "../../../contracts/openapi/common.yaml#/components/parameters/RequestId"
         - $ref: "#/components/parameters/Key"
         - $ref: "#/components/parameters/VersionId"
@@ -242,13 +237,6 @@ components:
       schema:
         type: string
         pattern: "^[a-z0-9][a-z0-9._-]{0,63}$"
-    EndUserToken:
-      name: Bae6-End-User-Token
-      in: header
-      description: Optional verified user token; the user becomes the subject.
-      schema:
-        type: string
-        maxLength: 8192
     SourceToken:
       name: Bae6-Source-Token
       in: header

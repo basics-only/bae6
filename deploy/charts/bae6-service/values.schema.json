@@ -63,6 +63,18 @@
         }
       }
     },
+    "secretMounts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["secret", "mountPath"],
+        "additionalProperties": false,
+        "properties": {
+          "secret": { "type": "string" },
+          "mountPath": { "type": "string", "pattern": "^/run/secrets/.+$" }
+        }
+      }
+    },
     "resources": {
       "type": "object",
       "required": ["requests", "limits"],

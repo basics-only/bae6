@@ -44,6 +44,23 @@ await expect(
   "ai access ceiling",
   send(authz, admin, "PUT", "/v1/tenant/units/ai/ceilings/access"),
 );
+await expect(
+  [201, 409],
+  "unit context",
+  send(authz, admin, "POST", "/v1/tenant/units", {
+    unit: "context",
+    parent: "acme",
+  }),
+);
+await expect(
+  [200, 409],
+  "context access ceiling",
+  send(authz, admin, "PUT", "/v1/tenant/units/context/ceilings/access"),
+);
+const unitOf = (resource) =>
+  resource.startsWith("dataset:") || resource === "api:context-data-sources"
+    ? "context"
+    : "ai";
 
 const people = [alice.subject, bob.subject];
 const grants = {
@@ -54,6 +71,8 @@ const grants = {
   "api:feedback-read": [alice.subject],
   "model:chat-mock": [...people, embedWorker, researchAgent],
   "model:embed-mock": [alice.subject, embedWorker],
+  "api:context-data-sources": [researchAgent],
+  "dataset:docs": [researchAgent],
 };
 for (const [resource, subjects] of Object.entries(grants)) {
   const [resourceType, resourceId] = resource.split(":");
@@ -63,7 +82,7 @@ for (const [resource, subjects] of Object.entries(grants)) {
     send(authz, admin, "PUT", "/v1/tenant/resources/unit", {
       resourceType,
       resourceId,
-      unit: "ai",
+      unit: unitOf(resource),
     }),
   );
   for (const subject of subjects)

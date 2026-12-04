@@ -23,6 +23,8 @@ autoscaling:
 env: {}
 # Each item: {name: ENV_NAME, secret: secret-name, key: key-in-secret}
 envFromSecrets: []
+# Each item: {secret: secret-name, mountPath: /run/secrets/<dir>}; mounted read-only, one file per key.
+secretMounts: []
 
 probes:
   livenessPath: /health/live

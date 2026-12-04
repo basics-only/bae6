@@ -81,7 +81,7 @@ test("research agent finds approved content through embed, reads the source, ask
   assert.match(JSON.stringify(top), /handbook\.txt/);
   assert.doesNotMatch(JSON.stringify(hits.body), /private\.txt/);
 
-  const data = await app("bae6-context-data", "data:read");
+  const data = await workloadToken("research-agent", "bae6-context");
   const object = await call(
     url.data,
     "GET",
@@ -130,7 +130,7 @@ test("a user without an ACL entry gets no search hits", async () => {
   assert.deepEqual(hits.body.hits, []);
 });
 
-test("another organization cannot see the collection or the source", async () => {
+test("another organization cannot see the collection", async () => {
   const own = {
     jwt: await token("agent", "bae6-context-embed", "embed:read"),
     body: { query: "x" },
@@ -139,28 +139,10 @@ test("another organization cannot see the collection or the source", async () =>
     (await call(url.embed, "POST", "/v1/collections/kb/search", own)).status,
     200,
   );
-  const ownData = await token("agent", "bae6-context-data", "data:read");
-  assert.equal(
-    (
-      await call(
-        url.data,
-        "GET",
-        "/v1/sources/docs/objects/content?key=example/handbook.txt",
-        { jwt: ownData },
-      )
-    ).status,
-    200,
-  );
   const embed = await token(
     "agent",
     "bae6-context-embed",
     "embed:read",
-    url.otherOidc,
-  );
-  const data = await token(
-    "agent",
-    "bae6-context-data",
-    "data:read",
     url.otherOidc,
   );
   assert.equal(
@@ -169,17 +151,6 @@ test("another organization cannot see the collection or the source", async () =>
         jwt: embed,
         body: { query: "x" },
       })
-    ).status,
-    404,
-  );
-  assert.equal(
-    (
-      await call(
-        url.data,
-        "GET",
-        "/v1/sources/docs/objects/content?key=example/handbook.txt",
-        { jwt: data },
-      )
     ).status,
     404,
   );
@@ -194,7 +165,7 @@ test("calls without a valid token, scope or audience are refused", async () => {
   assert.equal(
     (
       await call(url.data, "GET", "/v1/sources", {
-        jwt: await app("bae6-context-data", "embed:read"),
+        jwt: await workloadToken("embed-worker", "bae6-context"),
       })
     ).status,
     403,
@@ -202,7 +173,7 @@ test("calls without a valid token, scope or audience are refused", async () => {
   assert.equal(
     (
       await call(url.data, "GET", "/v1/sources", {
-        jwt: await app("bae6-ai", "data:read"),
+        jwt: await workloadToken("research-agent", "bae6-ai"),
       })
     ).status,
     401,
