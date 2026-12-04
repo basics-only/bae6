@@ -46,7 +46,6 @@ let clock = 0;
 const entries = (over: Partial<Parameters<typeof createEntries>[0]> = {}) =>
   createEntries({
     registryUrl: url,
-    token: async (org) => (org === "acme" ? "acme-token" : undefined),
     ttlMs: 1000,
     timeoutMs: 1000,
     maxBytes: 4096,
@@ -55,51 +54,63 @@ const entries = (over: Partial<Parameters<typeof createEntries>[0]> = {}) =>
     ...over,
   });
 
+const caller = (subject: string) => ({
+  organization: "acme",
+  subject,
+  authorization: `Bearer ${subject}-token`,
+});
+const alice = caller("alice");
+
 const reset = () => {
   requests.length = 0;
   clock = 0;
   respond = () => ({ status: 200, body: server() });
 };
 
-test("asks the registry with the organization's own token and caches the answer until the TTL ends", async () => {
+test("asks the registry with the caller's own header and caches the answer until the TTL ends", async () => {
   reset();
   const get = entries();
-  assert.equal((await get("acme", "tools"))?.id, "tools");
-  assert.equal((await get("acme", "tools"))?.id, "tools");
+  assert.equal((await get(alice, "tools"))?.id, "tools");
+  assert.equal((await get(alice, "tools"))?.id, "tools");
   assert.equal(requests.length, 1);
   assert.deepEqual(requests[0], {
     path: "/v1/servers/tools",
-    authorization: "Bearer acme-token",
+    authorization: "Bearer alice-token",
   });
   clock = 1001;
-  await get("acme", "tools");
+  await get(alice, "tools");
   assert.equal(requests.length, 2);
 });
 
-test("an organization without a registry token is served nothing and the registry is not asked", async () => {
+test("one caller's cached answer is not served to another", async () => {
   reset();
-  assert.equal(await entries()("globex", "tools"), null);
-  assert.equal(requests.length, 0);
+  const get = entries();
+  await get(alice, "tools");
+  await get(caller("bob"), "tools");
+  assert.deepEqual(
+    requests.map((r) => r.authorization),
+    ["Bearer alice-token", "Bearer bob-token"],
+  );
 });
 
 test("a reply for another organization is refused, never returned", async () => {
   reset();
   respond = () => ({ status: 200, body: server({ organization: "globex" }) });
-  await assert.rejects(entries()("acme", "tools"), RegistryUnavailable);
+  await assert.rejects(entries()(alice, "tools"), RegistryUnavailable);
 });
 
 test("a reply for another server is refused", async () => {
   reset();
   respond = () => ({ status: 200, body: server({ id: "other" }) });
-  await assert.rejects(entries()("acme", "tools"), RegistryUnavailable);
+  await assert.rejects(entries()(alice, "tools"), RegistryUnavailable);
 });
 
 test("not found is null and is not cached", async () => {
   reset();
   respond = () => ({ status: 404, body: "{}" });
   const get = entries();
-  assert.equal(await get("acme", "tools"), null);
-  assert.equal(await get("acme", "tools"), null);
+  assert.equal(await get(alice, "tools"), null);
+  assert.equal(await get(alice, "tools"), null);
   assert.equal(requests.length, 2);
 });
 
@@ -114,7 +125,7 @@ test("registry errors, junk and oversized replies fail instead of looking like n
     reset();
     respond = () => ({ status, body });
     await assert.rejects(
-      entries()("acme", "tools"),
+      entries()(alice, "tools"),
       RegistryUnavailable,
       `${status} ${body.slice(0, 10)}`,
     );
@@ -124,11 +135,11 @@ test("registry errors, junk and oversized replies fail instead of looking like n
 test("a revoked entry is gone once the TTL ends", async () => {
   reset();
   const get = entries();
-  await get("acme", "tools");
+  await get(alice, "tools");
   respond = () => ({ status: 404, body: "{}" });
-  assert.ok(await get("acme", "tools"));
+  assert.ok(await get(alice, "tools"));
   clock = 1001;
-  assert.equal(await get("acme", "tools"), null);
+  assert.equal(await get(alice, "tools"), null);
 });
 
 test("the cache holds at most maxEntries", async () => {
@@ -138,8 +149,8 @@ test("the cache holds at most maxEntries", async () => {
     status: 200,
     body: server({ id: path.split("/").pop() }),
   });
-  for (const id of ["a", "b", "c"]) await get("acme", id);
+  for (const id of ["a", "b", "c"]) await get(alice, id);
   requests.length = 0;
-  await get("acme", "a");
+  await get(alice, "a");
   assert.equal(requests.length, 1);
 });

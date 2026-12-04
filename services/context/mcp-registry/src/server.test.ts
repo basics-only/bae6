@@ -6,23 +6,49 @@ import { after, before, test } from "node:test";
 import { type Health, MemoryStore, Registry } from "@bae6/context-mcp";
 import AjvModule from "ajv/dist/2020.js";
 import { parse } from "yaml";
-import type { Identity } from "./identity.js";
+import type { Authorize } from "./identity.js";
 import { createRegistryApi } from "./server.js";
 
-const who = (org: string, scopes: string[], sub: string): Identity => ({
-  subjectId: sub,
-  subjectType: "user",
-  organizationId: org,
-  applicationId: "app",
-  scopes,
+const caller = (org: string, sub: string, grants: string[]) => ({
+  who: {
+    subjectId: sub,
+    subjectType: "user" as const,
+    organizationId: org,
+    applicationId: "app",
+  },
+  grants,
 });
-const identities: Record<string, Identity> = {
-  publisher: who("acme", ["mcp:publish", "mcp:discover"], "alice"),
-  approver: who("acme", ["mcp:approve", "mcp:discover"], "bob"),
-  alice_approver: who("acme", ["mcp:approve"], "alice"),
-  reader: who("acme", ["mcp:discover"], "carol"),
-  nobody: who("acme", [], "dave"),
-  globex: who("globex", ["mcp:publish", "mcp:approve", "mcp:discover"], "erin"),
+const callers = {
+  publisher: caller("acme", "alice", ["publish", "discover"]),
+  approver: caller("acme", "bob", ["approve", "discover"]),
+  alice_approver: caller("acme", "alice", ["approve"]),
+  reader: caller("acme", "carol", ["discover"]),
+  nobody: caller("acme", "dave", []),
+  globex: caller("globex", "erin", ["publish", "approve", "discover"]),
+};
+const authorize: Authorize = async (authorization, resource) => {
+  const token = authorization?.replace("Bearer ", "") ?? "";
+  if (token === "outage") {
+    return {
+      allowed: false,
+      status: 503,
+      code: "unavailable",
+      message: "Authorization is unavailable.",
+    };
+  }
+  const found = callers[token as keyof typeof callers];
+  if (!found) {
+    return {
+      allowed: false,
+      status: 401,
+      code: "unauthenticated",
+      message: "No.",
+    };
+  }
+  return resource.resourceType === "api" &&
+    found.grants.some((g) => resource.resourceId === `context-mcp-${g}`)
+    ? { allowed: true, who: found.who }
+    : { allowed: false, status: 403, code: "forbidden", message: "No." };
 };
 
 const health: Health = {
@@ -34,7 +60,7 @@ let pingFails = false;
 let probes = 0;
 const logs: Record<string, unknown>[] = [];
 const server = createRegistryApi({
-  verify: async (t) => (t ? (identities[t] ?? null) : null),
+  authorize,
   registry: new Registry(new MemoryStore(), {}),
   probe: async (v) => {
     probes++;
@@ -185,6 +211,21 @@ test("refuses missing credentials and the wrong scope per operation", async () =
       `${method} ${path} as ${token}`,
     );
   }
+});
+
+test("refuses the end-user header and passes an authz outage on as 503", async () => {
+  const res = await fetch(`${base}/v1/servers`, {
+    headers: {
+      authorization: "Bearer reader",
+      "bae6-end-user-token": "x",
+    },
+  });
+  assert.deepEqual(await codeOf(res), [400, "invalid_request"]);
+  const outage = await call("GET", "/v1/servers", "outage");
+  assert.deepEqual(
+    [outage.status, outage.headers.get("retry-after")],
+    [503, "5"],
+  );
 });
 
 test("does not show one tenant's servers to another", async () => {
@@ -345,7 +386,7 @@ test("refuses a third concurrent request from one organization", async () => {
     resolve: () => open(),
   };
   const slow = createRegistryApi({
-    verify: async (t) => (t ? (identities[t] ?? null) : null),
+    authorize,
     registry: new Registry(new MemoryStore(), {}),
     probe: async (v) => {
       await gate.promise;
@@ -396,7 +437,7 @@ test("refuses a third concurrent request from one organization", async () => {
 
 test("fails readiness while draining", async () => {
   const draining = createRegistryApi({
-    verify: async () => null,
+    authorize,
     registry: new Registry(new MemoryStore(), {}),
     probe: async () => health,
     ping: async () => {},

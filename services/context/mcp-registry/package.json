@@ -10,9 +10,10 @@
     "test": "tsx --conditions=source --test src/*.test.ts"
   },
   "dependencies": {
+    "@bae6/authn": "workspace:*",
+    "@bae6/authz": "workspace:*",
     "@bae6/context-mcp": "workspace:*",
     "@bae6/context-mcp-postgres": "workspace:*",
-    "jose": "catalog:",
     "pg": "catalog:"
   },
   "devDependencies": {

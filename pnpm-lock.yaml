@@ -789,12 +789,15 @@ importers:
 
   services/context/mcp-gateway:
     dependencies:
+      '@bae6/authn':
+        specifier: workspace:*
+        version: link:../../../packages/authn/ts
+      '@bae6/authz':
+        specifier: workspace:*
+        version: link:../../../packages/authz/ts
       '@bae6/context-mcp':
         specifier: workspace:*
         version: link:../../../packages/context/mcp
-      jose:
-        specifier: 'catalog:'
-        version: 6.2.14
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -814,15 +817,18 @@ importers:
 
   services/context/mcp-registry:
     dependencies:
+      '@bae6/authn':
+        specifier: workspace:*
+        version: link:../../../packages/authn/ts
+      '@bae6/authz':
+        specifier: workspace:*
+        version: link:../../../packages/authz/ts
       '@bae6/context-mcp':
         specifier: workspace:*
         version: link:../../../packages/context/mcp
       '@bae6/context-mcp-postgres':
         specifier: workspace:*
         version: link:../../../packages/context/mcp-postgres
-      jose:
-        specifier: 'catalog:'
-        version: 6.2.14
       pg:
         specifier: 'catalog:'
         version: 8.23.1

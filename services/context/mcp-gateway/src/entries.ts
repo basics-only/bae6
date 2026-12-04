@@ -2,8 +2,6 @@ import { SERVER_ID, type Server } from "@bae6/context-mcp";
 
 export interface EntriesOptions {
   registryUrl: string;
-  /** The registry token for the organization, or undefined when it has none. */
-  token(organization: string): Promise<string | undefined>;
   ttlMs: number;
   timeoutMs: number;
   maxBytes: number;
@@ -13,9 +11,16 @@ export interface EntriesOptions {
 
 export class RegistryUnavailable extends Error {}
 
-/** The registry's view of one server for one organization, cached for `ttlMs`. */
+export interface EntriesCaller {
+  organization: string;
+  subject: string;
+  /** The caller's own header, so the registry decides what this caller may see. */
+  authorization: string;
+}
+
+/** The registry's view of one server for one caller, cached for `ttlMs`. */
 export type Entries = (
-  organization: string,
+  caller: EntriesCaller,
   serverId: string,
 ) => Promise<Server | null>;
 
@@ -25,15 +30,13 @@ export function createEntries(o: EntriesOptions): Entries {
   const cache = new Map<string, { server: Server; expires: number }>();
 
   async function fetchServer(
-    organization: string,
+    { organization, authorization }: EntriesCaller,
     serverId: string,
   ): Promise<Server | null> {
-    const token = await o.token(organization);
-    if (token === undefined) return null;
     let res: Response;
     try {
       res = await fetch(`${base}/v1/servers/${encodeURIComponent(serverId)}`, {
-        headers: { authorization: `Bearer ${token}` },
+        headers: { authorization },
         redirect: "error",
         signal: AbortSignal.timeout(o.timeoutMs),
       });
@@ -51,12 +54,12 @@ export function createEntries(o: EntriesOptions): Entries {
     return parse(await readBounded(res, o.maxBytes), organization, serverId);
   }
 
-  return async (organization, serverId) => {
-    const key = `${organization}/${serverId}`;
+  return async (caller, serverId) => {
+    const key = `${caller.organization}/${caller.subject}/${serverId}`;
     const hit = cache.get(key);
     if (hit && hit.expires > now()) return hit.server;
     cache.delete(key);
-    const server = await fetchServer(organization, serverId);
+    const server = await fetchServer(caller, serverId);
     if (!server) return null;
     if (cache.size >= o.maxEntries) {
       const oldest = cache.keys().next().value;

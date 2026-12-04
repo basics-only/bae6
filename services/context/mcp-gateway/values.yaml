@@ -27,19 +27,15 @@ env:
   # Calls may only reach hosts under these suffixes. Required.
   # Comma-separated domains, no leading dot: example.com allows example.com and *.example.com.
   BAE6_MCP_ALLOWED_HOST_SUFFIXES: example.invalid
-  BAE6_MCP_ISSUERS: >-
-    [{"issuer":"https://idp.example.invalid/","audience":"bae6-context-mcp-gateway","jwksUri":"https://idp.example.invalid/.well-known/jwks.json","organization":"example","application":"example-app"}]
+  BAE6_AUTHN_URL: https://authn.example.invalid
+  BAE6_AUTHZ_URL: https://authz.example.invalid
+  BAE6_AUTHN_CLIENT_SECRET_FILE: /run/secrets/authn/authn-client-secret
 
 # Secrets are named here and read from the environment; never inline them. They are read once
-# at start, so rotating one needs a rollout. The registry tokens they lead to are fetched and
-# renewed at runtime.
-envFromSecrets:
-  # JSON object of organization to {tokenUrl,clientId,clientSecret,scope?}: a client-credentials
-  # client whose tokens carry `mcp:discover` for that organization's registry. Organizations
-  # not listed cannot invoke anything.
-  - name: BAE6_MCP_REGISTRY_CREDENTIALS
-    secret: bae6-context-mcp-gateway
-    key: registry-credentials
+# at start, so rotating one needs a rollout.
+secretMounts:
+  - secret: bae6-context-mcp-gateway-authn
+    mountPath: /run/secrets/authn
 
 resources:
   requests:
@@ -50,8 +46,8 @@ resources:
 
 networkPolicy:
   egress:
-    # The registry service, the identity provider's JWKS and the approved servers; narrow per
-    # target. Unauthenticated servers are reachable by every holder of `mcp:invoke`, so keep
+    # The registry service, authn, authz and the approved servers; narrow per
+    # target. Unauthenticated servers are reachable by every holder of an `mcp_server` grant, so keep
     # this to the destinations you mean to expose.
     - to:
         - ipBlock:

@@ -7,20 +7,47 @@ import type { Server, Version } from "@bae6/context-mcp";
 import AjvModule from "ajv/dist/2020.js";
 import { parse } from "yaml";
 import { RegistryUnavailable } from "./entries.js";
+import type { Authorize } from "./identity.js";
 import { createGateway } from "./server.js";
 import { type ToolCall, UpstreamError } from "./upstream.js";
 
-const who = (org: string, scopes: string[], sub: string) => ({
-  subjectId: sub,
-  subjectType: "user" as const,
-  organizationId: org,
-  applicationId: "app",
-  scopes,
+const caller = (org: string, sub: string, grants: string[]) => ({
+  who: {
+    subjectId: sub,
+    subjectType: "user" as const,
+    organizationId: org,
+    applicationId: "app",
+  },
+  grants,
 });
-const identities = {
-  caller: who("acme", ["mcp:invoke"], "alice"),
-  reader: who("acme", ["mcp:discover", "mcp:publish"], "bob"),
-  globex: who("globex", ["mcp:invoke"], "erin"),
+const callers = {
+  caller: caller("acme", "alice", ["tools", "other"]),
+  reader: caller("acme", "bob", []),
+  globex: caller("globex", "erin", ["tools"]),
+};
+const authorize: Authorize = async (authorization, resource) => {
+  const token = authorization?.replace("Bearer ", "") ?? "";
+  if (token === "outage") {
+    return {
+      allowed: false,
+      status: 503,
+      code: "unavailable",
+      message: "Authorization is unavailable.",
+    };
+  }
+  const found = callers[token as keyof typeof callers];
+  if (!found) {
+    return {
+      allowed: false,
+      status: 401,
+      code: "unauthenticated",
+      message: "No.",
+    };
+  }
+  return resource.resourceType === "mcp_server" &&
+    found.grants.includes(resource.resourceId)
+    ? { allowed: true, who: found.who }
+    : { allowed: false, status: 403, code: "forbidden", message: "No." };
 };
 
 const version = (over: Partial<Version> = {}): Version => ({
@@ -55,12 +82,13 @@ let upstreamCalls: ToolCall[] = [];
 let upstreamResult: () => Promise<unknown> = async () => ({ ok: true });
 const logs: Record<string, unknown>[] = [];
 
+const forwarded: string[] = [];
 const gateway = createGateway({
-  verify: async (t) =>
-    t ? (identities[t as keyof typeof identities] ?? null) : null,
-  entries: async (org, id) => {
+  authorize,
+  entries: async (who, id) => {
+    forwarded.push(who.authorization);
     if (registryDown) throw new RegistryUnavailable("down");
-    const s = servers[`${org}/${id}`];
+    const s = servers[`${who.organization}/${id}`];
     return s ?? null;
   },
   upstream: async (call) => {
@@ -85,6 +113,7 @@ const reset = (versions: Version[] = [version()]) => {
   upstreamCalls = [];
   upstreamResult = async () => ({ ok: true });
   logs.length = 0;
+  forwarded.length = 0;
 };
 
 const post = (
@@ -184,7 +213,7 @@ test("refuses before touching the network", async () => {
     ],
     ["bad token", () => post("nope", { tool: "echo" }), 401, "unauthenticated"],
     [
-      "discover is not invoke",
+      "no grant on the server",
       () => post("reader", { tool: "echo" }),
       403,
       "forbidden",
@@ -242,6 +271,27 @@ test("refuses before touching the network", async () => {
     assert.deepEqual(await codeOf(res), [status, code], name);
     assert.equal(upstreamCalls.length, 0, name);
   }
+});
+
+test("hands the caller's own header to the registry, and refuses the end-user header and an authz outage", async () => {
+  reset();
+  assert.equal((await post("caller", { tool: "echo" })).status, 200);
+  assert.deepEqual(forwarded, ["Bearer caller"]);
+  const withEndUser = await fetch(`${base}/v1/servers/tools/tools/call`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer caller",
+      "bae6-end-user-token": "x",
+    },
+    body: JSON.stringify({ tool: "echo" }),
+  });
+  assert.deepEqual(await codeOf(withEndUser), [400, "invalid_request"]);
+  const outage = await post("outage", { tool: "echo" });
+  assert.deepEqual(
+    [outage.status, outage.headers.get("retry-after")],
+    [503, "5"],
+  );
+  assert.equal(forwarded.length, 1);
 });
 
 test("a version needing upstream auth is refused with a fixed code", async () => {
@@ -362,7 +412,7 @@ test("one access event per call carries who, what and the outcome but not argume
 
 test("readiness fails while draining", async () => {
   const draining = createGateway({
-    verify: async () => null,
+    authorize,
     entries: async () => null,
     upstream: async () => ({}),
     maxInflight: 1,

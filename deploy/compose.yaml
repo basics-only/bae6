@@ -427,13 +427,17 @@ services:
       <<: *dev
       BAE6_MCP_ALLOW_INSECURE_ENDPOINTS: "true"
       BAE6_MCP_DATABASE_URL: postgres://mcp:${MCP_DB_PASSWORD:-dev-only-mcp}@postgres:5432/mcp
-      BAE6_MCP_ISSUERS: >-
-        [{"issuer":"http://mock-oidc:8080","audience":"bae6-context-mcp","jwksUri":"http://mock-oidc:8080/.well-known/jwks.json","organization":"example","application":"demo"}]
+      BAE6_AUTHN_URL: http://authn:8080
+      BAE6_AUTHN_CLIENT_SECRET_FILE: /run/secrets/authn/authn-client-secret
+      BAE6_AUTHZ_URL: http://authz-api:8080
+    volumes:
+      - context-authn:/run/secrets/authn:ro
     ports:
       - "127.0.0.1:8084:8080"
     depends_on:
       postgres: {condition: service_healthy}
-      mock-oidc: {condition: service_started}
+      authn: {condition: service_healthy}
+      authz-api: {condition: service_healthy}
 
   agent-worker:
     image: localhost/bae6-ai-agent-worker:dev
@@ -497,15 +501,17 @@ services:
       BAE6_MCP_ALLOW_INSECURE_ENDPOINTS: "true"
       BAE6_MCP_CACHE_TTL_MS: "1000"
       BAE6_MCP_REGISTRY_URL: http://mcp-registry:8080
-      BAE6_MCP_REGISTRY_CREDENTIALS: >-
-        {"example":{"tokenUrl":"http://mock-oidc:8080/token","clientId":"mcp-gateway","clientSecret":"dev-only","scope":"mcp:discover"}}
-      BAE6_MCP_ISSUERS: >-
-        [{"issuer":"http://mock-oidc:8080","audience":"bae6-context-mcp-gateway","jwksUri":"http://mock-oidc:8080/.well-known/jwks.json","organization":"example","application":"demo"}]
+      BAE6_AUTHN_URL: http://authn:8080
+      BAE6_AUTHN_CLIENT_SECRET_FILE: /run/secrets/authn/authn-client-secret
+      BAE6_AUTHZ_URL: http://authz-api:8080
+    volumes:
+      - context-authn:/run/secrets/authn:ro
     ports:
       - "127.0.0.1:8089:8080"
     depends_on:
       mcp-registry: {condition: service_healthy}
-      mock-oidc: {condition: service_started}
+      authn: {condition: service_healthy}
+      authz-api: {condition: service_healthy}
 
   console:
     image: localhost/bae6-console:dev

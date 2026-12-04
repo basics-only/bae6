@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { Authn } from "@bae6/authn";
+import { tenantGuard } from "@bae6/authz/middleware";
 import type { EgressPolicy } from "@bae6/context-mcp";
-import { type ClientCredentials, createTokenSource } from "./credentials.js";
 import { createEntries } from "./entries.js";
-import { createVerifier, type Issuer } from "./identity.js";
+import { fromGuard } from "./identity.js";
 import { createGateway } from "./server.js";
 import { createUpstream } from "./upstream.js";
 
@@ -25,52 +27,17 @@ const dev = (name: string) => {
   if (on) log({ msg: "insecure_dev_flag", flag: name });
   return on;
 };
-const allowHttpJwks = dev("BAE6_ALLOW_HTTP_JWKS");
 const allowInsecure = dev("BAE6_MCP_ALLOW_INSECURE_ENDPOINTS");
 
-function json(name: string): unknown {
-  try {
-    return JSON.parse(env[name] ?? "null");
-  } catch {
-    throw new Error(`${name} must be valid JSON`);
-  }
+function required(name: string) {
+  const v = env[name];
+  if (!v) throw new Error(`${name} is required`);
+  return v;
 }
 
-const issuers = json("BAE6_MCP_ISSUERS") as Issuer[] | null;
-if (!Array.isArray(issuers)) {
-  throw new Error(
-    "BAE6_MCP_ISSUERS must be a JSON array of {issuer,audience,jwksUri,organization,application}",
-  );
-}
 const registryUrl = env.BAE6_MCP_REGISTRY_URL;
 if (!registryUrl || !/^https?:\/\//.test(registryUrl)) {
   throw new Error("BAE6_MCP_REGISTRY_URL must be an http(s) URL");
-}
-const registryCredentials = json("BAE6_MCP_REGISTRY_CREDENTIALS") as Record<
-  string,
-  ClientCredentials
-> | null;
-const credentialsError =
-  "BAE6_MCP_REGISTRY_CREDENTIALS must be a JSON object of organization to {tokenUrl,clientId,clientSecret,scope?}";
-if (
-  typeof registryCredentials !== "object" ||
-  registryCredentials === null ||
-  Array.isArray(registryCredentials)
-) {
-  throw new Error(credentialsError);
-}
-for (const c of Object.values(registryCredentials)) {
-  const ok =
-    typeof c === "object" &&
-    c !== null &&
-    typeof c.tokenUrl === "string" &&
-    (allowHttpJwks ? /^https?:\/\// : /^https:\/\//).test(c.tokenUrl) &&
-    typeof c.clientId === "string" &&
-    c.clientId !== "" &&
-    typeof c.clientSecret === "string" &&
-    c.clientSecret !== "" &&
-    (c.scope === undefined || typeof c.scope === "string");
-  if (!ok) throw new Error(credentialsError);
 }
 const suffixes = (env.BAE6_MCP_ALLOWED_HOST_SUFFIXES ?? "")
   .split(",")
@@ -101,15 +68,30 @@ const requestTimeoutMs = int(
   600_000,
 );
 
+const authn = new Authn({
+  baseUrl: required("BAE6_AUTHN_URL"),
+  credentials: readFileSync(
+    required("BAE6_AUTHN_CLIENT_SECRET_FILE"),
+    "utf8",
+  ).trim(),
+});
+const authorize = fromGuard(
+  tenantGuard({
+    authz: { baseUrl: required("BAE6_AUTHZ_URL"), application: "bae6-context" },
+    includeExecutionContext: true,
+    exchange: (subjectToken) =>
+      authn.exchangeToken({
+        subjectToken,
+        subjectTokenType: "jwt",
+        audience: "bae6-authz",
+      }),
+  }),
+);
+
 const server = createGateway({
-  verify: createVerifier(issuers, { allowHttpJwks }),
+  authorize,
   entries: createEntries({
     registryUrl,
-    token: createTokenSource({
-      credentials: registryCredentials,
-      timeoutMs: 5000,
-      maxBytes: 64 * 1024,
-    }),
     ttlMs: int("BAE6_MCP_CACHE_TTL_MS", 30_000, 1000, 300_000),
     timeoutMs: 5000,
     maxBytes: 1024 * 1024,

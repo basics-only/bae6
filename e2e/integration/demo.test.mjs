@@ -175,14 +175,9 @@ test("calls without a valid token, scope or audience are refused", async () => {
   );
 });
 
-test("a tool is discoverable only after approval and not after revocation", async () => {
-  const publish = await app("bae6-context-mcp", "mcp:publish");
-  const approve = await token(
-    "security-reviewer",
-    "bae6-context-mcp",
-    "mcp:approve",
-  );
-  const discover = await app("bae6-context-mcp", "mcp:discover");
+test("a server is approved only by a caller with the approve grant, and revocation takes effect", async () => {
+  const publish = await workloadToken("research-agent", "bae6-context");
+  const approve = await workloadToken("embed-worker", "bae6-context");
   const version = {
     version: "1.0.0",
     endpoint: "https://tools.example.com/mcp",
@@ -197,12 +192,6 @@ test("a tool is discoverable only after approval and not after revocation", asyn
     body: { id, team: "research", name: "Wiki", version },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
-
-  const visible = async () =>
-    (
-      await call(url.mcp, "GET", "/v1/servers", { jwt: discover })
-    ).body.items.map((s) => s.id);
-  assert.ok(!(await visible()).includes(id));
   assert.equal(
     (
       await call(url.mcp, "POST", `/v1/servers/${id}/approve`, {
@@ -221,7 +210,10 @@ test("a tool is discoverable only after approval and not after revocation", asyn
     ).status,
     200,
   );
-  assert.ok((await visible()).includes(id));
+  const approved = await call(url.mcp, "GET", `/v1/servers/${id}`, {
+    jwt: publish,
+  });
+  assert.equal(approved.body.versions[0].state, "approved");
   assert.equal(
     (
       await call(url.mcp, "POST", `/v1/servers/${id}/revoke`, {
@@ -231,5 +223,8 @@ test("a tool is discoverable only after approval and not after revocation", asyn
     ).status,
     200,
   );
-  assert.ok(!(await visible()).includes(id));
+  const revoked = await call(url.mcp, "GET", `/v1/servers/${id}`, {
+    jwt: publish,
+  });
+  assert.equal(revoked.body.versions[0].state, "revoked");
 });

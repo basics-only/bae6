@@ -14,10 +14,10 @@ import {
   versionName,
 } from "@bae6/context-mcp";
 import { envelope, HttpError, readJson, send } from "./http.js";
-import { type Identity, identify, type Verifier } from "./identity.js";
+import type { Authorize } from "./identity.js";
 
 export interface RegistryApiDeps {
-  verify: Verifier;
+  authorize: Authorize;
   registry: Registry;
   probe: Probe;
   /** Rejects when the database cannot be reached. */
@@ -60,15 +60,17 @@ const OPERATION: Record<string, Operation | undefined> = {
   "POST:id:revoke": "revokeVersion",
   "GET:id:health": "getServerHealth",
 };
-const ANY_SCOPE = ["mcp:discover", "mcp:publish", "mcp:approve"];
-const SCOPE: Record<Operation, string[]> = {
-  createServer: ["mcp:publish"],
-  listServers: ANY_SCOPE,
-  getServer: ANY_SCOPE,
-  createVersion: ["mcp:publish"],
-  approveVersion: ["mcp:approve"],
-  revokeVersion: ["mcp:approve"],
-  getServerHealth: ["mcp:discover"],
+type Grant = "discover" | "publish" | "approve";
+// Reads list the managing grants first, so the one that matched says what the caller may see.
+const READ: Grant[] = ["approve", "publish", "discover"];
+const GRANTS: Record<Operation, Grant[]> = {
+  createServer: ["publish"],
+  listServers: READ,
+  getServer: READ,
+  createVersion: ["publish"],
+  approveVersion: ["approve"],
+  revokeVersion: ["approve"],
+  getServerHealth: ["discover"],
 };
 
 const STATUS: Record<RegistryErrorCode, number> = {
@@ -134,16 +136,12 @@ async function bodyOf(req: IncomingMessage, optional = false) {
   return readJson(req, MAX_BODY_BYTES, BODY_DEADLINE_MS);
 }
 
-function callerOf(who: Identity & { workloadId?: string }, requestId: string) {
-  const workload = who.workloadId ?? who.subjectId;
-  const caller: Caller = {
-    subject: who.subjectId,
-    workload,
-    actor: who.workloadId ? `${workload} for ${who.subjectId}` : workload,
-    requestId,
-  };
-  return caller;
-}
+const callerOf = (subject: string, requestId: string): Caller => ({
+  subject,
+  workload: subject,
+  actor: subject,
+  requestId,
+});
 
 export function createRegistryApi(deps: RegistryApiDeps) {
   const { log = () => {}, registry } = deps;
@@ -211,36 +209,13 @@ export function createRegistryApi(deps: RegistryApiDeps) {
     }
     if (!path.startsWith("/v1/")) throw notFound();
 
-    let who: (Identity & { workloadId?: string }) | null;
-    try {
-      who = await identify(
-        deps.verify,
-        req.headers.authorization,
-        header(req, "bae6-end-user-token"),
-      );
-    } catch (err) {
-      log({ msg: "identity_unavailable", error: (err as Error).name });
+    if (header(req, "bae6-end-user-token") !== undefined) {
       throw new HttpError(
-        503,
-        "unavailable",
-        "Identity provider unavailable.",
-        5,
+        400,
+        "invalid_request",
+        "Bae6-End-User-Token is not accepted.",
       );
     }
-    if (!who) {
-      throw new HttpError(
-        401,
-        "unauthenticated",
-        "Missing or invalid credentials.",
-      );
-    }
-    Object.assign(access, {
-      organizationId: who.organizationId,
-      applicationId: who.applicationId,
-      subjectId: who.subjectId,
-      ...(who.workloadId ? { workloadId: who.workloadId } : {}),
-    });
-
     const m = ROUTE.exec(path);
     const op = m
       ? OPERATION[
@@ -248,18 +223,6 @@ export function createRegistryApi(deps: RegistryApiDeps) {
         ]
       : undefined;
     if (!m || !op) throw notFound();
-    const needed = SCOPE[op];
-    if (!needed.some((s) => who.scopes.includes(s))) {
-      throw new HttpError(
-        403,
-        "forbidden",
-        `Missing scope ${needed.join(" or ")}.`,
-      );
-    }
-    const org = who.organizationId;
-    const manage =
-      who.scopes.includes("mcp:publish") || who.scopes.includes("mcp:approve");
-    const caller = callerOf(who, requestId);
     let id = "";
     if (m[1] !== undefined) {
       try {
@@ -269,7 +232,39 @@ export function createRegistryApi(deps: RegistryApiDeps) {
       }
       if (!SERVER_ID.test(id)) throw notFound();
     }
-    Object.assign(access, { operation: op, ...(id ? { serverId: id } : {}) });
+
+    const check = (g: Grant) =>
+      deps.authorize(req.headers.authorization, {
+        resourceType: "api",
+        resourceId: `context-mcp-${g}`,
+      });
+    const [first, ...rest] = GRANTS[op] as [Grant, ...Grant[]];
+    let grant = first;
+    let decision = await check(first);
+    for (const next of rest) {
+      if (decision.allowed || decision.status !== 403) break;
+      grant = next;
+      decision = await check(next);
+    }
+    if (!decision.allowed) {
+      throw new HttpError(
+        decision.status,
+        decision.code,
+        decision.message,
+        decision.status === 503 ? 5 : undefined,
+      );
+    }
+    const { who } = decision;
+    Object.assign(access, {
+      organizationId: who.organizationId,
+      applicationId: who.applicationId,
+      subjectId: who.subjectId,
+      operation: op,
+      ...(id ? { serverId: id } : {}),
+    });
+    const org = who.organizationId;
+    const manage = grant !== "discover";
+    const caller = callerOf(who.subjectId, requestId);
 
     // A slow body must not hold a slot, so it is read before one is taken.
     let body: unknown;

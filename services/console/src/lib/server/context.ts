@@ -25,7 +25,7 @@ export const AUDIENCES: Record<Service, string> = {
   ai: "bae6-ai",
   evals: "eval-worker",
   agents: "agent-worker",
-  mcp: "mcp-registry",
+  mcp: "bae6-context",
 };
 
 export const serviceUrl = (service: Service): string | null =>

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { workloadToken } from "../acme.mjs";
 
 const url = {
   oidc: "http://127.0.0.1:8085",
@@ -117,59 +118,56 @@ test("an eval run scores every case and reports the mean", async () => {
 });
 
 test("a tool call goes through the gateway to an approved server and not to a revoked one", async () => {
-  const publish = await token(
-    "research-agent",
-    "bae6-context-mcp",
-    "mcp:publish",
-  );
-  const approve = await token("reviewer", "bae6-context-mcp", "mcp:approve");
-  const id = `echo-${Date.now().toString(36)}`;
-  const created = await call(url.mcp, "POST", "/v1/servers", {
+  const publish = await workloadToken("research-agent", "bae6-context");
+  const approve = await workloadToken("embed-worker", "bae6-context");
+  const id = "echo-e2e";
+  const version = {
+    version: `1.0.${Date.now()}`,
+    endpoint: "http://mock-mcp:8080/mcp",
+    protocolVersion: "2025-06-18",
+    transport: "streamable-http",
+    authentication: { method: "none" },
+    tools: [{ name: "echo" }],
+  };
+  let created = await call(url.mcp, "POST", "/v1/servers", {
     jwt: publish,
-    body: {
-      id,
-      team: "research",
-      name: "Echo",
-      version: {
-        version: "1.0.0",
-        endpoint: "http://mock-mcp:8080/mcp",
-        protocolVersion: "2025-06-18",
-        transport: "streamable-http",
-        authentication: { method: "none" },
-        tools: [{ name: "echo" }],
-      },
-    },
+    body: { id, team: "research", name: "Echo", version },
   });
+  if (created.status === 409) {
+    created = await call(url.mcp, "POST", `/v1/servers/${id}/versions`, {
+      jwt: publish,
+      body: version,
+    });
+  }
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.equal(
     (
       await call(url.mcp, "POST", `/v1/servers/${id}/approve`, {
         jwt: approve,
-        body: { version: "1.0.0" },
+        body: { version: version.version },
       })
     ).status,
     200,
   );
 
-  const invoke = await token(
-    "research-agent",
-    "bae6-context-mcp-gateway",
-    "mcp:invoke",
-  );
   const path = `/v1/servers/${id}/tools/call`;
   const body = { tool: "echo", arguments: { q: "hi" } };
-  const ok = await call(url.gateway, "POST", path, { jwt: invoke, body });
+  const ok = await call(url.gateway, "POST", path, { jwt: publish, body });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.match(JSON.stringify(ok.body), /echo: \{\\"q\\":\\"hi\\"\}/);
 
   assert.equal((await call(url.gateway, "POST", path, { body })).status, 401);
+  assert.equal(
+    (await call(url.gateway, "POST", path, { jwt: approve, body })).status,
+    403,
+  );
   await call(url.mcp, "POST", `/v1/servers/${id}/revoke`, {
     jwt: approve,
     body: {},
   });
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(
-    (await call(url.gateway, "POST", path, { jwt: invoke, body })).status,
+    (await call(url.gateway, "POST", path, { jwt: publish, body })).status,
     404,
   );
 });
