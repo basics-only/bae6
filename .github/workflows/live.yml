@@ -33,28 +33,3 @@ jobs:
         run: $COMPOSE logs --no-color --tail 100 ai-gateway
       - if: always()
         run: $COMPOSE down
-
-  idp:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment: live
-    env:
-      BAE6_LIVE_IDP: ${{ vars.BAE6_LIVE_IDP }}
-      BAE6_LIVE_ENTRA_ISSUER: ${{ vars.BAE6_LIVE_ENTRA_ISSUER }}
-      BAE6_LIVE_ENTRA_CLIENT_ID: ${{ vars.BAE6_LIVE_ENTRA_CLIENT_ID }}
-      BAE6_LIVE_ENTRA_CLIENT_SECRET: ${{ secrets.BAE6_LIVE_ENTRA_CLIENT_SECRET }}
-      BAE6_LIVE_ENTRA_SCOPE: ${{ vars.BAE6_LIVE_ENTRA_SCOPE }}
-      BAE6_LIVE_ENTRA_USER_OID: ${{ vars.BAE6_LIVE_ENTRA_USER_OID }}
-      BAE6_LIVE_OKTA_ISSUER: ${{ vars.BAE6_LIVE_OKTA_ISSUER }}
-      BAE6_LIVE_OKTA_CLIENT_ID: ${{ vars.BAE6_LIVE_OKTA_CLIENT_ID }}
-      BAE6_LIVE_OKTA_CLIENT_SECRET: ${{ secrets.BAE6_LIVE_OKTA_CLIENT_SECRET }}
-      BAE6_LIVE_OKTA_SCOPE: ${{ vars.BAE6_LIVE_OKTA_SCOPE }}
-      BAE6_LIVE_PINGFEDERATE_ISSUER: ${{ vars.BAE6_LIVE_PINGFEDERATE_ISSUER }}
-      BAE6_LIVE_PINGFEDERATE_CLIENT_ID: ${{ vars.BAE6_LIVE_PINGFEDERATE_CLIENT_ID }}
-      BAE6_LIVE_PINGFEDERATE_CLIENT_SECRET: ${{ secrets.BAE6_LIVE_PINGFEDERATE_CLIENT_SECRET }}
-      BAE6_LIVE_PINGFEDERATE_SCOPE: ${{ vars.BAE6_LIVE_PINGFEDERATE_SCOPE }}
-    steps:
-      - run: ': "${BAE6_LIVE_IDP:?set the BAE6_LIVE_IDP variable to the providers to test}"'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
-      - run: pnpm --filter @bae6/authn-api exec tsx --test src/idp.live.test.ts

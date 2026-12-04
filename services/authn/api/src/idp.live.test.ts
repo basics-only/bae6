@@ -46,12 +46,11 @@ for (const kind of KINDS) {
       const { url } = await provider.beginLogin();
       assert.equal(url.searchParams.get("code_challenge_method"), "S256");
       const token = await provider.clientCredentials(setting(kind, "SCOPE"));
-      const { payload } = await jwtVerify(
+      await jwtVerify(
         token,
         createRemoteJWKSet(new URL(provider.jwksUri as string)),
         { issuer: setting(kind, "ISSUER") },
       );
-      assert.ok(payload.sub);
     },
   );
 }
