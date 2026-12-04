@@ -82,6 +82,10 @@ const grants = {
   "api:context-mcp-approve": [embedWorker],
   "api:context-mcp-discover": [researchAgent],
   "mcp_server:echo-e2e": [researchAgent],
+  "api:agent-runs-write": [researchAgent],
+  "api:agent-runs-read": [researchAgent, embedWorker],
+  "api:eval-runs-write": [researchAgent],
+  "api:eval-runs-read": [researchAgent],
 };
 for (const [resource, subjects] of Object.entries(grants)) {
   const [resourceType, resourceId] = resource.split(":");

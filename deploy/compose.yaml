@@ -55,7 +55,7 @@ services:
       BAE6_AUTHN_AUDIENCES: bae6-authn,bae6-authz,bae6-ai,bae6-context,eval-worker,agent-worker,data-api,embed-api,mcp-gateway,mcp-registry
       BAE6_AUTHN_SIGNING_KEYS: dev-signing.pem
       BAE6_AUTHN_SESSION_CLIENTS: console
-      BAE6_AUTHN_TOKEN_TARGETS: bae6-ai=bae6-authz,bae6-context=bae6-authz
+      BAE6_AUTHN_TOKEN_TARGETS: bae6-ai=bae6-authz,bae6-context=bae6-authz,agent-worker=bae6-authz,eval-worker=bae6-authz
     volumes:
       - authn-keys:/run/secrets/authn-keys:ro
       - authn-secrets:/run/secrets/authn:ro
@@ -92,6 +92,11 @@ services:
         write("token-client-bae6-ai", () => crypto.randomBytes(32).toString("base64url"));
         fs.copyFileSync("/keys/token-client-bae6-ai", "/ai/authn-client-secret");
         fs.chownSync("/ai/authn-client-secret", 1000, 1000);
+        for (const worker of ["agent-worker", "eval-worker"]) {
+          write(`token-client-$${worker}`, () => crypto.randomBytes(32).toString("base64url"));
+          fs.copyFileSync(`/keys/token-client-$${worker}`, `/ai/$${worker}-authn-secret`);
+          fs.chownSync(`/ai/$${worker}-authn-secret`, 1000, 1000);
+        }
         write("token-client-bae6-context", () => crypto.randomBytes(32).toString("base64url"));
         fs.copyFileSync("/keys/token-client-bae6-context", "/context/authn-client-secret");
         fs.chownSync("/context/authn-client-secret", 1000, 1000);
@@ -453,14 +458,18 @@ services:
       BAE6_AI_GATEWAY_URL: http://ai-gateway:8080
       BAE6_MODEL_MAX_OUTPUT_TOKENS: "512"
       BAE6_WORKER_TOKEN_FILE: /tokens/ai
-      BAE6_AI_ISSUERS: >-
-        [{"issuer":"http://mock-oidc:8080","audience":"bae6-ai-agents","jwksUri":"http://mock-oidc:8080/.well-known/jwks.json","organization":"example","application":"demo"}]
+      BAE6_AUTHN_URL: http://authn:8080
+      BAE6_AUTHN_CLIENT_SECRET_FILE: /run/secrets/authn/agent-worker-authn-secret
+      BAE6_AUTHZ_URL: http://authz-api:8080
     volumes:
       - tokens:/tokens:ro
+      - ai-authn:/run/secrets/authn:ro
     ports:
       - "127.0.0.1:8087:8080"
     depends_on:
       postgres: {condition: service_healthy}
+      authn: {condition: service_healthy}
+      authz-api: {condition: service_healthy}
       ai-gateway: {condition: service_healthy}
       token-minter: {condition: service_healthy}
 
@@ -477,14 +486,18 @@ services:
       BAE6_DATABASE_URL: postgres://evals:${EVAL_DB_PASSWORD:-dev-only-eval}@postgres:5432/evals
       BAE6_AI_GATEWAY_URL: http://ai-gateway:8080
       BAE6_WORKER_TOKEN_FILE: /tokens/ai
-      BAE6_AI_ISSUERS: >-
-        [{"issuer":"http://mock-oidc:8080","audience":"bae6-ai-evals","jwksUri":"http://mock-oidc:8080/.well-known/jwks.json","organization":"example","application":"demo"}]
+      BAE6_AUTHN_URL: http://authn:8080
+      BAE6_AUTHN_CLIENT_SECRET_FILE: /run/secrets/authn/eval-worker-authn-secret
+      BAE6_AUTHZ_URL: http://authz-api:8080
     volumes:
       - tokens:/tokens:ro
+      - ai-authn:/run/secrets/authn:ro
     ports:
       - "127.0.0.1:8088:8080"
     depends_on:
       postgres: {condition: service_healthy}
+      authn: {condition: service_healthy}
+      authz-api: {condition: service_healthy}
       ai-gateway: {condition: service_healthy}
       token-minter: {condition: service_healthy}
 

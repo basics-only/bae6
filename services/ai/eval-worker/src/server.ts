@@ -6,7 +6,7 @@ import {
 } from "node:http";
 import { SCORERS } from "./execute.js";
 import { envelope, HttpError, readBody, send } from "./http.js";
-import { identify, type Verifier } from "./identity.js";
+import type { Authorize } from "./identity.js";
 import {
   type EvalCase,
   IdempotencyMismatch,
@@ -16,7 +16,7 @@ import {
 } from "./store.js";
 
 export interface WorkerDeps {
-  verify: Verifier;
+  authorize: Authorize;
   store: Store;
   maxCases: number;
   maxUnfinishedPerOrg: number;
@@ -38,12 +38,6 @@ const STATUSES: RunStatus[] = ["queued", "running", "finished", "cancelled"];
 
 const invalid = (message: string) =>
   new HttpError(400, "invalid_request", message);
-
-function requireScope(scopes: string[], scope: string) {
-  if (!scopes.includes(scope)) {
-    throw new HttpError(403, "forbidden", `Missing scope ${scope}.`);
-  }
-}
 
 export function createWorkerServer(deps: WorkerDeps) {
   const { store, log = () => {} } = deps;
@@ -167,33 +161,38 @@ export function createWorkerServer(deps: WorkerDeps) {
     if (!path.startsWith("/v1/"))
       throw new HttpError(404, "not_found", "Not found.");
 
-    let who: Awaited<ReturnType<typeof identify>>;
-    try {
-      const endUser = req.headers["bae6-end-user-token"];
-      who = await identify(
-        deps.verify,
-        req.headers.authorization,
-        typeof endUser === "string" ? endUser : undefined,
-      );
-    } catch (err) {
-      log({ msg: "identity_unavailable", error: (err as Error).name });
+    if (req.headers["bae6-end-user-token"] !== undefined) {
+      throw invalid("Bae6-End-User-Token is not accepted.");
+    }
+    const one = /^\/v1\/eval-runs\/([^/]+)(\/cancel)?$/.exec(path);
+    const grant =
+      path === "/v1/eval-runs" && req.method === "POST"
+        ? "write"
+        : path === "/v1/eval-runs" && req.method === "GET"
+          ? "read"
+          : one && req.method === "GET" && !one[2]
+            ? "read"
+            : one && req.method === "POST" && one[2]
+              ? "write"
+              : undefined;
+    if (!grant) throw new HttpError(404, "not_found", "Not found.");
+
+    const decision = await deps.authorize(req.headers.authorization, {
+      resourceType: "api",
+      resourceId: `eval-runs-${grant}`,
+    });
+    if (!decision.allowed) {
       throw new HttpError(
-        503,
-        "unavailable",
-        "Identity provider unavailable.",
-        5,
+        decision.status,
+        decision.code,
+        decision.message,
+        decision.status === 503 ? 5 : undefined,
       );
     }
-    if (!who)
-      throw new HttpError(
-        401,
-        "unauthenticated",
-        "Missing or invalid credentials.",
-      );
+    const { who } = decision;
     const org = who.organizationId;
 
     if (req.method === "POST" && path === "/v1/eval-runs") {
-      requireScope(who.scopes, "eval-runs:write");
       const keyHeader = req.headers["idempotency-key"];
       if (
         keyHeader !== undefined &&
@@ -240,7 +239,6 @@ export function createWorkerServer(deps: WorkerDeps) {
     }
 
     if (req.method === "GET" && path === "/v1/eval-runs") {
-      requireScope(who.scopes, "eval-runs:read");
       const limit = Number(url.searchParams.get("limit") ?? 50);
       const cursor = url.searchParams.get("cursor");
       const status = url.searchParams.get("status");
@@ -265,15 +263,12 @@ export function createWorkerServer(deps: WorkerDeps) {
       return send(res, 200, page);
     }
 
-    const one = /^\/v1\/eval-runs\/([^/]+)(\/cancel)?$/.exec(path);
     if (one && req.method === "GET" && !one[2]) {
-      requireScope(who.scopes, "eval-runs:read");
       const run = await storage(store.get(org, runId(one[1] as string)));
       if (!run) throw new HttpError(404, "not_found", "Eval run not found.");
       return send(res, 200, run);
     }
     if (one && req.method === "POST" && one[2]) {
-      requireScope(who.scopes, "eval-runs:write");
       const run = await storage(store.cancel(org, runId(one[1] as string)));
       if (!run) throw new HttpError(404, "not_found", "Eval run not found.");
       return send(res, 200, run);

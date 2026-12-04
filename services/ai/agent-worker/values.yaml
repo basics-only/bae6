@@ -22,8 +22,13 @@ env:
   BAE6_MAX_UNFINISHED_PER_ORG: "100"
   # pool max x maxReplicas must fit this service's share of Postgres connections.
   BAE6_DB_POOL_MAX: "10"
-  BAE6_AI_ISSUERS: >-
-    [{"issuer":"https://idp.example.invalid/","audience":"bae6-ai-agent-worker","jwksUri":"https://idp.example.invalid/.well-known/jwks.json","organization":"example","application":"example-app"}]
+  BAE6_AUTHN_URL: https://authn.example.invalid
+  BAE6_AUTHZ_URL: https://authz.example.invalid
+  BAE6_AUTHN_CLIENT_SECRET_FILE: /run/secrets/authn/authn-client-secret
+
+secretMounts:
+  - secret: bae6-ai-agent-worker-authn
+    mountPath: /run/secrets/authn
 
 envFromSecrets:
   - name: BAE6_DATABASE_URL

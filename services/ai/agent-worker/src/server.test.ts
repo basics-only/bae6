@@ -28,15 +28,17 @@ const ceilings: Limits = {
   maxHistoryChars: 50_000,
 };
 
-const identity = (organizationId: string, scopes: string[]): Identity => ({
-  subjectId: "svc",
-  subjectType: "workload",
-  organizationId,
-  applicationId: "app",
+const identity = (organizationId: string, scopes: string[]) => ({
+  who: {
+    subjectId: "svc",
+    subjectType: "workload",
+    organizationId,
+    applicationId: "app",
+  } satisfies Identity,
   scopes,
 });
 const both = ["agent-runs:write", "agent-runs:read"];
-const identities: Record<string, Identity> = {
+const identities: Record<string, ReturnType<typeof identity>> = {
   acme: identity("acme", both),
   globex: identity("globex", both),
   noscope: identity("acme", []),
@@ -58,7 +60,24 @@ before(async () => {
   await pool.query("TRUNCATE agent_runs");
   const store = createStore(pool);
   server = createWorkerServer({
-    verify: async (t) => (t ? (identities[t] ?? null) : null),
+    authorize: async (authorization, resource) => {
+      const entry = identities[authorization?.replace("Bearer ", "") ?? ""];
+      if (!entry)
+        return {
+          allowed: false,
+          status: 401,
+          code: "unauthenticated",
+          message: "no",
+        };
+      if (!entry.scopes.includes(resource.resourceId.replace(/-(\w+)$/, ":$1")))
+        return {
+          allowed: false,
+          status: 403,
+          code: "forbidden",
+          message: "no",
+        };
+      return { allowed: true, who: entry.who };
+    },
     store: new Proxy(store, {
       get: (target, prop) =>
         storeDown
@@ -326,3 +345,10 @@ test(
     }
   },
 );
+
+test("refuses the end-user token header", { skip }, async () => {
+  const res = await call("GET", "/v1/agent-runs", "acme", undefined, {
+    "bae6-end-user-token": "x",
+  });
+  assert.equal(res.status, 400);
+});

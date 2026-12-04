@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { Authn } from "@bae6/authn";
+import { tenantGuard } from "@bae6/authz/middleware";
 import pg from "pg";
 import { createExecutor } from "./execute.js";
-import { createVerifier, type Issuer } from "./identity.js";
+import { fromGuard } from "./identity.js";
 import { migrate } from "./migrate.js";
 import { createRunner } from "./runner.js";
 import { createWorkerServer } from "./server.js";
@@ -24,18 +27,25 @@ function required(name: string) {
   return v;
 }
 
-const allowHttpJwks = env.BAE6_ALLOW_HTTP_JWKS === "true";
-if (allowHttpJwks && env.NODE_ENV !== "development") {
-  throw new Error("BAE6_ALLOW_HTTP_JWKS requires NODE_ENV=development");
-}
-const issuers = JSON.parse(env.BAE6_AI_ISSUERS ?? "null") as Issuer[] | null;
-if (!Array.isArray(issuers) || issuers.length === 0) {
-  throw new Error("BAE6_AI_ISSUERS must be a non-empty JSON array of issuers");
-}
-const organizations = new Set(issuers.map((i) => i.organization));
-if (organizations.size !== 1) {
-  throw new Error("every issuer must map to the same organization");
-}
+const authn = new Authn({
+  baseUrl: required("BAE6_AUTHN_URL"),
+  credentials: readFileSync(
+    required("BAE6_AUTHN_CLIENT_SECRET_FILE"),
+    "utf8",
+  ).trim(),
+});
+const authorize = fromGuard(
+  tenantGuard({
+    authz: { baseUrl: required("BAE6_AUTHZ_URL"), application: "bae6-ai" },
+    includeExecutionContext: true,
+    exchange: (subjectToken) =>
+      authn.exchangeToken({
+        subjectToken,
+        subjectTokenType: "jwt",
+        audience: "bae6-authz",
+      }),
+  }),
+);
 
 const gatewayUrl = required("BAE6_AI_GATEWAY_URL").replace(/\/+$/, "");
 const tokenFile = required("BAE6_WORKER_TOKEN_FILE");
@@ -87,7 +97,7 @@ const runner = createRunner({
 });
 
 const server = createWorkerServer({
-  verify: createVerifier(issuers, { allowHttpJwks }),
+  authorize,
   store,
   maxCases,
   maxUnfinishedPerOrg: maxUnfinished,
