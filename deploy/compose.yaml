@@ -52,10 +52,10 @@ services:
       BAE6_AUTHN_HTTP_ORIGIN: "true"
       BAE6_AUTHN_TENANT_HOSTS: acme.bae6.localhost:8091=acme
       BAE6_AUTHN_ISSUER: http://authn:8080
-      BAE6_AUTHN_AUDIENCES: bae6-authn,bae6-authz,bae6-ai,eval-worker,agent-worker,data-api,embed-api,mcp-gateway,mcp-registry
+      BAE6_AUTHN_AUDIENCES: bae6-authn,bae6-authz,bae6-ai,bae6-context,eval-worker,agent-worker,data-api,embed-api,mcp-gateway,mcp-registry
       BAE6_AUTHN_SIGNING_KEYS: dev-signing.pem
       BAE6_AUTHN_SESSION_CLIENTS: console
-      BAE6_AUTHN_TOKEN_TARGETS: bae6-ai=bae6-authz
+      BAE6_AUTHN_TOKEN_TARGETS: bae6-ai=bae6-authz,bae6-context=bae6-authz
     volumes:
       - authn-keys:/run/secrets/authn-keys:ro
       - authn-secrets:/run/secrets/authn:ro
@@ -92,6 +92,9 @@ services:
         write("token-client-bae6-ai", () => crypto.randomBytes(32).toString("base64url"));
         fs.copyFileSync("/keys/token-client-bae6-ai", "/ai/authn-client-secret");
         fs.chownSync("/ai/authn-client-secret", 1000, 1000);
+        write("token-client-bae6-context", () => crypto.randomBytes(32).toString("base64url"));
+        fs.copyFileSync("/keys/token-client-bae6-context", "/context/authn-client-secret");
+        fs.chownSync("/context/authn-client-secret", 1000, 1000);
         fs.writeFileSync("/secrets/mock-idp-authn-client", "dev-only-authn-client", { mode: 0o600 });
         fs.chownSync("/secrets/mock-idp-authn-client", 1000, 1000);
     volumes:
@@ -99,6 +102,7 @@ services:
       - console-authn:/console
       - authz-authn:/authz
       - ai-authn:/ai
+      - context-authn:/context
       - authn-secrets:/secrets
 
   authn-seed:
@@ -375,15 +379,18 @@ services:
       BAE6_ALLOW_HTTP_SOURCES: "true"
       AWS_ACCESS_KEY_ID: mock
       AWS_SECRET_ACCESS_KEY: mock
-      BAE6_DATA_ISSUERS: >-
-        [{"issuer":"http://mock-oidc:8080","audience":"bae6-context-data","jwksUri":"http://mock-oidc:8080/.well-known/jwks.json","organization":"example","application":"demo"},{"issuer":"http://mock-oidc-other:8080","audience":"bae6-context-data","jwksUri":"http://mock-oidc-other:8080/.well-known/jwks.json","organization":"other","application":"demo"}]
+      BAE6_AUTHN_URL: http://authn:8080
+      BAE6_AUTHN_CLIENT_SECRET_FILE: /run/secrets/authn/authn-client-secret
+      BAE6_AUTHZ_URL: http://authz-api:8080
       BAE6_DATA_CONFIG: >-
-        {"sources":[{"id":"docs","organization":"example","kind":"s3","region":"us-east-1","bucket":"docs","prefix":"example/","endpoint":"http://mock-cloud:8080"}]}
+        {"sources":[{"id":"docs","organization":"acme","kind":"s3","region":"us-east-1","bucket":"docs","prefix":"example/","endpoint":"http://mock-cloud:8080"}]}
+    volumes:
+      - context-authn:/run/secrets/authn:ro
     ports:
       - "127.0.0.1:8082:8080"
     depends_on:
-      mock-oidc: {condition: service_started}
-      mock-oidc-other: {condition: service_started}
+      authn: {condition: service_healthy}
+      authz-api: {condition: service_healthy}
       mock-cloud: {condition: service_started}
 
   embed-api:
@@ -549,5 +556,6 @@ volumes:
   authn-keys:
   authz-authn:
   ai-authn:
+  context-authn:
   authn-secrets:
   console-authn:

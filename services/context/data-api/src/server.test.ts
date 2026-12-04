@@ -93,27 +93,36 @@ const sources: BoundSource[] = [
   },
 ];
 
-const who = (org: string, scopes = ["data:read"]): Identity => ({
+const who = (org: string): Identity => ({
   subjectId: "svc",
   subjectType: "workload",
   organizationId: org,
   applicationId: "app",
-  scopes,
 });
 const identities: Record<string, Identity> = {
   acme: who("acme"),
   globex: who("globex"),
   initech: who("initech"),
-  noscope: who("acme", []),
 };
+const checked: string[] = [];
 const logs: Record<string, unknown>[] = [];
 const server = createDataApi({
-  verify: async (t) => {
+  authorize: async (authorization, { resourceType, resourceId }) => {
+    checked.push(`${resourceType}:${resourceId}`);
+    const t = /^Bearer (.+)$/.exec(authorization ?? "")?.[1];
     if (t === "slow") {
       await new Promise((r) => setTimeout(r, 50));
-      return identities.acme ?? null;
+      return { allowed: true, who: identities.acme as Identity };
     }
-    return t ? (identities[t] ?? null) : null;
+    const identity = t ? identities[t] : undefined;
+    if (identity) return { allowed: true, who: identity };
+    const denied = t === "noscope";
+    return {
+      allowed: false,
+      status: denied ? 403 : 401,
+      code: denied ? "forbidden" : "unauthenticated",
+      message: "Refused.",
+    };
   },
   sources,
   maxInflight: 8,
@@ -151,7 +160,7 @@ const query = (token: string, body: unknown, headers = {}) =>
 const codeOf = async (res: Response) =>
   [res.status, ((await res.json()) as { code: string }).code] as const;
 
-test("refuses missing credentials and a missing scope", async () => {
+test("refuses missing credentials and a caller authz denies", async () => {
   assert.deepEqual(await codeOf(await call("GET", "/v1/sources", undefined)), [
     401,
     "unauthenticated",
@@ -160,6 +169,18 @@ test("refuses missing credentials and a missing scope", async () => {
     403,
     "forbidden",
   ]);
+});
+
+test("checks the dataset the request names, and refuses the end-user header", async () => {
+  checked.length = 0;
+  assert.equal((await query("acme", { statement: "select 1" })).status, 200);
+  assert.deepEqual(checked, ["dataset:db"]);
+  checked.length = 0;
+  const res = await call("GET", "/v1/sources", "acme", {
+    headers: { "bae6-end-user-token": "x" },
+  });
+  assert.deepEqual(await codeOf(res), [400, "invalid_request"]);
+  assert.deepEqual(checked, []);
 });
 
 test("another organization's source is the same 404 as a missing one", async () => {

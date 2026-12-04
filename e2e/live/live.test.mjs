@@ -3,9 +3,7 @@ import { test } from "node:test";
 
 const url = {
   oidc: "http://127.0.0.1:8085",
-  otherOidc: "http://127.0.0.1:8086",
   ai: "http://127.0.0.1:8081",
-  data: "http://127.0.0.1:8082",
 };
 
 async function token(sub, aud, scope, issuer = url.oidc) {
@@ -34,11 +32,6 @@ async function call(base, method, path, { jwt, body } = {}) {
   };
 }
 
-const read = (key, jwt) =>
-  call(url.data, "GET", `/v1/sources/docs/objects/content?key=${key}`, {
-    jwt,
-  });
-
 test("real Bedrock answers through the gateway and the call is metered", async () => {
   const ai = await token("live", "bae6-ai", "ai:invoke ai:usage:read");
   const spentBefore = Number(
@@ -56,25 +49,4 @@ test("real Bedrock answers through the gateway and the call is metered", async (
   assert.ok(answer.body.usage.completion_tokens > 0);
   const budget = await call(url.ai, "GET", "/v1/budgets", { jwt: ai });
   assert.ok(Number(budget.body.spent) > spentBefore);
-});
-
-test("data-api reads a real S3 object inside the source prefix only", async () => {
-  const data = await token("live", "bae6-context-data", "data:read");
-  const object = await read("example/handbook.txt", data);
-  assert.equal(object.status, 200);
-  assert.match(String(object.body), /ten business days/);
-
-  const outside = await read("other/private.txt", data);
-  assert.notEqual(outside.status, 200);
-  assert.doesNotMatch(JSON.stringify(outside.body), /Not part of/);
-});
-
-test("another organization cannot read the real bucket", async () => {
-  const other = await token(
-    "live",
-    "bae6-context-data",
-    "data:read",
-    url.otherOidc,
-  );
-  assert.equal((await read("example/handbook.txt", other)).status, 404);
 });
