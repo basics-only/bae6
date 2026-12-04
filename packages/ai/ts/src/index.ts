@@ -1,5 +1,6 @@
 import {
   type ClientOptions,
+  type Credentials,
   parseJson as parseBytes,
   type Send,
   Transport,
@@ -15,6 +16,10 @@ export interface AiOptions extends ClientOptions {
   agentRunsUrl?: string;
   /** The eval-worker's address; needed only for the eval run methods. */
   evalRunsUrl?: string;
+  /** Sent to the agent-worker instead of `credentials`; a token for the agent-worker audience. */
+  agentRunsCredentials?: Credentials;
+  /** Sent to the eval-worker instead of `credentials`; a token for the eval-worker audience. */
+  evalRunsCredentials?: Credentials;
 }
 
 export interface CallOptions {
@@ -457,7 +462,13 @@ export class Ai {
   readonly #workers: Record<WorkerUrl, Transport | undefined>;
   readonly #timeoutMs: number;
 
-  constructor({ agentRunsUrl, evalRunsUrl, ...options }: AiOptions) {
+  constructor({
+    agentRunsUrl,
+    evalRunsUrl,
+    agentRunsCredentials,
+    evalRunsCredentials,
+    ...options
+  }: AiOptions) {
     const errors: TransportErrors = {
       timeout: (ms) =>
         new AiTimeoutError(`the gateway did not answer within ${ms} ms`),
@@ -466,12 +477,21 @@ export class Ai {
       tooLarge: () => new AiTransportError("the gateway response is too large"),
       api: (status, body) => httpError(status, parseBytes(body)),
     };
-    const make = (baseUrl: string) =>
-      new Transport({ ...options, baseUrl }, { timeoutMs: 120_000, errors });
+    const make = (baseUrl: string, credentials = options.credentials) =>
+      new Transport(
+        { ...options, baseUrl, credentials },
+        { timeoutMs: 120_000, errors },
+      );
     this.#gateway = make(options.baseUrl);
     this.#workers = {
-      agentRunsUrl: agentRunsUrl === undefined ? undefined : make(agentRunsUrl),
-      evalRunsUrl: evalRunsUrl === undefined ? undefined : make(evalRunsUrl),
+      agentRunsUrl:
+        agentRunsUrl === undefined
+          ? undefined
+          : make(agentRunsUrl, agentRunsCredentials),
+      evalRunsUrl:
+        evalRunsUrl === undefined
+          ? undefined
+          : make(evalRunsUrl, evalRunsCredentials),
     };
     this.#timeoutMs = options.timeoutMs ?? 120_000;
   }

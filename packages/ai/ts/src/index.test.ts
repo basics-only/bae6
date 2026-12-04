@@ -257,6 +257,25 @@ test("agent runs go to the worker and accept its 202", async () => {
   );
 });
 
+test("each worker gets its own credentials and falls back to the gateway's", async () => {
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const split = new Ai({
+    baseUrl: url,
+    agentRunsUrl: url,
+    evalRunsUrl: url,
+    credentials: "gateway-token",
+    agentRunsCredentials: "agent-token",
+  });
+  reply = json(200, { data: [], nextCursor: null });
+  await split.listAgentRuns();
+  assert.equal(seen.authorization, "Bearer agent-token");
+  await split.listEvalRuns();
+  assert.equal(seen.authorization, "Bearer gateway-token");
+  reply = json(200, { id: "c", model: "m", choices: [], usage });
+  await split.chat(req);
+  assert.equal(seen.authorization, "Bearer gateway-token");
+});
+
 test("eval runs go to the eval worker and accept its 202", async () => {
   const run = {
     id: "eval_00000000-0000-0000-0000-000000000000",
