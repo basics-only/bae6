@@ -212,6 +212,56 @@ def test_place_principal_maps_refusals_to_typed_errors(
     assert caught.value.status == status
 
 
+def test_allow_and_withdraw_delegation_application_put_and_delete_the_entry() -> None:
+    seen: list[httpx.Request] = []
+    entry = {"tenantId": "acme", "clientApplicationId": "console", "applicationId": "helper"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=entry)
+
+    async def call(authn: Authn) -> None:
+        await authn.allow_delegation_application(
+            tenant_id="acme", client_application_id="console", application_id="helper"
+        )
+        await authn.withdraw_delegation_application(
+            tenant_id="acme", client_application_id="console", application_id="helper"
+        )
+
+    _run(handler, call)
+    path = "/admin/tenants/acme/delegation-applications/console/helper"
+    assert [(r.method, r.url.path, r.headers["authorization"]) for r in seen] == [
+        ("PUT", path, f"Bearer {SECRET}"),
+        ("DELETE", path, f"Bearer {SECRET}"),
+    ]
+
+
+@pytest.mark.parametrize(("status", "error_type"), [(401, AuthnAuthError), (404, AuthnApiError)])
+def test_allow_delegation_application_maps_refusals_to_typed_errors(
+    status: int, error_type: type[AuthnApiError]
+) -> None:
+    with pytest.raises(error_type) as caught:
+        _run(
+            lambda _request: httpx.Response(status, json={"code": "refused"}),
+            lambda authn: authn.allow_delegation_application(
+                tenant_id="acme", client_application_id="console", application_id="helper"
+            ),
+        )
+    assert caught.value.status == status
+
+
+def test_allow_delegation_application_rejects_an_echo_of_another_entry() -> None:
+    other = {"tenantId": "acme", "clientApplicationId": "console", "applicationId": "other"}
+    with pytest.raises(AuthnApiError) as caught:
+        _run(
+            lambda _request: httpx.Response(200, json=other),
+            lambda authn: authn.allow_delegation_application(
+                tenant_id="acme", client_application_id="console", application_id="helper"
+            ),
+        )
+    assert caught.value.code == "invalid_response"
+
+
 def test_revoke_delegation_uses_the_initiating_principal_bearer() -> None:
     delegation_id = "dlg_" + "a" * 32
 

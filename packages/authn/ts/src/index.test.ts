@@ -254,6 +254,58 @@ test("placePrincipal maps refusals to typed errors", async () => {
   }
 });
 
+test("allowDelegationApplication and withdrawDelegationApplication put and delete the entry", async () => {
+  const entry = {
+    tenantId: "acme",
+    clientApplicationId: "console",
+    applicationId: "helper",
+  };
+  const s = await serve(200, entry);
+  try {
+    await s.authn.allowDelegationApplication(entry);
+    await s.authn.withdrawDelegationApplication(entry);
+    const path = "/admin/tenants/acme/delegation-applications/console/helper";
+    assert.deepEqual(
+      s.seen.map((r) => [r.method, r.url, r.headers.authorization]),
+      [
+        ["PUT", path, `Bearer ${SECRET}`],
+        ["DELETE", path, `Bearer ${SECRET}`],
+      ],
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+test("allowDelegationApplication maps refusals to typed errors and rejects an echo of another entry", async () => {
+  const entry = {
+    tenantId: "acme",
+    clientApplicationId: "console",
+    applicationId: "helper",
+  };
+  for (const [status, Err] of [
+    [401, AuthnAuthError],
+    [404, AuthnApiError],
+  ] as const) {
+    const s = await serve(status, { code: "refused" });
+    try {
+      const err = await s.authn
+        .allowDelegationApplication(entry)
+        .catch((e: unknown) => e);
+      assert.ok(err instanceof Err);
+      assert.equal((err as AuthnApiError).status, status);
+    } finally {
+      await s.close();
+    }
+  }
+  const s = await serve(200, { ...entry, applicationId: "other" });
+  try {
+    await assert.rejects(s.authn.allowDelegationApplication(entry));
+  } finally {
+    await s.close();
+  }
+});
+
 test("revokeDelegation uses the initiating principal bearer and expects no content", async () => {
   const s = await serve(204, null);
   const id = `dlg_${"a".repeat(32)}`;
