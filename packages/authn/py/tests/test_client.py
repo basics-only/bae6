@@ -79,6 +79,33 @@ def test_exchange_maps_oauth_errors_without_leaking_or_retrying(
     assert SECRET not in str(caught.value) and SESSION not in str(caught.value)
 
 
+def test_exchange_retries_a_503_and_gives_up_after_a_bounded_number_of_attempts() -> None:
+    def counting(
+        statuses: list[int],
+    ) -> tuple[Callable[[httpx.Request], httpx.Response], list[int]]:
+        calls: list[int] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            status = statuses[len(calls)] if len(calls) < len(statuses) else 503
+            calls.append(status)
+            if status == 200:
+                return httpx.Response(
+                    200, json={"access_token": "tok", "token_type": "Bearer", "expires_in": 300}
+                )
+            return httpx.Response(status, json={})
+
+        return handler, calls
+
+    handler, calls = counting([503, 200])
+    assert _run(handler, _exchange).access_token == "tok"
+    assert len(calls) == 2
+
+    handler, calls = counting([])
+    with pytest.raises(AuthnApiError):
+        _run(handler, _exchange)
+    assert len(calls) == 3
+
+
 def test_exchange_rejects_success_that_is_not_a_bearer_token() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(

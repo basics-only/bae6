@@ -56,6 +56,8 @@ export interface Send {
   form?: Record<string, string>;
   headers?: Record<string, string>;
   idempotencyKey?: string;
+  /** Marks a POST that is safe to repeat, so it gets the same bounded retries as a GET. */
+  retry?: boolean;
   signal?: AbortSignal;
 }
 
@@ -115,7 +117,10 @@ export class Transport {
 
   /** Any 2xx response; retries idempotent requests on 502/503/504, timeouts and dropped connections. */
   async raw(method: string, path: string, opts: Send = {}): Promise<Raw> {
-    const idempotent = method === "GET" || opts.idempotencyKey !== undefined;
+    const idempotent =
+      method === "GET" ||
+      opts.idempotencyKey !== undefined ||
+      opts.retry === true;
     const attempts = idempotent ? this.#maxRetries + 1 : 1;
     for (let attempt = 1; ; attempt++) {
       const last = attempt === attempts;
