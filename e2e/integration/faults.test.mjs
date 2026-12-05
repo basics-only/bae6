@@ -7,7 +7,18 @@ const runtime = process.env.BAE6_CONTAINER_RUNTIME ?? "podman";
 const compose = (...args) =>
   execFileSync(
     runtime,
-    ["compose", "-f", "deploy/compose.yaml", "--profile", "all", ...args],
+    [
+      "compose",
+      "-f",
+      "deploy/compose.yaml",
+      "-f",
+      "deploy/compose/authz-tenant.yaml",
+      "--profile",
+      "all",
+      "--profile",
+      "replicas",
+      ...args,
+    ],
     { stdio: "ignore" },
   );
 
@@ -57,6 +68,27 @@ test("with OpenFGA down a gated call is unavailable, never allowed", async () =>
 test("with authn down a token not yet exchanged is unavailable, never allowed", async () => {
   await during("authn", async (jwt) => assert.equal(await listRuns(jwt), 503));
 });
+
+for (const service of ["authn", "authn-replica"]) {
+  test(`with the ${service} service of two authn replicas down gated calls keep working`, async () => {
+    compose("up", "-d", "--wait", "authn-replica");
+    try {
+      const tokens = await Promise.all(
+        Array.from({ length: 20 }, () =>
+          workloadToken("research-agent", "agent-worker"),
+        ),
+      );
+      compose("stop", service);
+      const statuses = [];
+      for (const jwt of tokens) statuses.push(await listRuns(jwt));
+      assert.deepEqual(statuses.slice(-10), Array(10).fill(200), `${statuses}`);
+    } finally {
+      compose("start", "authn");
+      compose("rm", "-sf", "authn-replica");
+    }
+    await recovers();
+  });
+}
 
 test("with Postgres down a gated call is never allowed", async () => {
   await during("postgres", async (jwt) => {

@@ -36,7 +36,7 @@ services:
       timeout: 3s
       retries: 30
 
-  authn:
+  authn: &authn
     image: localhost/bae6-authn-api:dev
     build:
       context: ..
@@ -64,6 +64,14 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       authn-keys: {condition: service_completed_successfully}
+
+  authn-replica:
+    <<: *authn
+    profiles: [replicas]
+    ports: []
+    networks:
+      default:
+        aliases: [authn]
 
   authn-keys:
     image: localhost/bae6-authn-api:dev

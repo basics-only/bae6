@@ -15,6 +15,9 @@ services:
   authz-api-replica:
     <<: *tenant
 
-  authn:
+  authn: &authn
     environment:
       BAE6_TENANT_MODEL_ID: ${BAE6_TENANT_MODEL_ID:?run the bootstrap-tenant command and export its output}
+
+  authn-replica:
+    <<: *authn
