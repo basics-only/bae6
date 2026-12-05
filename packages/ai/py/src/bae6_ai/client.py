@@ -106,12 +106,14 @@ class Ai:
         transport: httpx.AsyncBaseTransport | None = None,
         agent_runs_url: str | None = None,
         eval_runs_url: str | None = None,
+        agent_runs_credentials: Credentials | None = None,
+        eval_runs_credentials: Credentials | None = None,
         **options: Unpack[Options],
     ) -> None:
-        def make(url: str) -> CoreTransport:
+        def make(url: str, own: Credentials | None = None) -> CoreTransport:
             return CoreTransport(
                 url.rstrip("/"),
-                credentials,
+                credentials if own is None else own,
                 timeout=timeout,
                 errors=_ERRORS,
                 transport=transport,
@@ -120,8 +122,10 @@ class Ai:
 
         self._http = make(base_url)
         self._workers = {
-            "agent_runs_url": make(agent_runs_url) if agent_runs_url else None,
-            "eval_runs_url": make(eval_runs_url) if eval_runs_url else None,
+            "agent_runs_url": make(agent_runs_url, agent_runs_credentials)
+            if agent_runs_url
+            else None,
+            "eval_runs_url": make(eval_runs_url, eval_runs_credentials) if eval_runs_url else None,
         }
 
     async def __aenter__(self) -> Self:
