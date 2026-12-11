@@ -13,6 +13,10 @@
       "types": "./dist/middleware.d.ts",
       "default": "./dist/middleware.js"
     },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
+    },
     "./databricks": {
       "types": "./dist/databricks.d.ts",
       "default": "./dist/databricks.js"
