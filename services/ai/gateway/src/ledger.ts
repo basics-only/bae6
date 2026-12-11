@@ -66,69 +66,50 @@ export function createLedger(
     }): Promise<string | null> {
       const { caller } = input;
       const period = periodOf();
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        await client.query(
-          `INSERT INTO budgets (organization_id, period, limit_amount) VALUES ($1, $2, $3)
-           ON CONFLICT (organization_id, period) DO UPDATE SET limit_amount = EXCLUDED.limit_amount
-           WHERE budgets.limit_amount <> EXCLUDED.limit_amount`,
-          [caller.organizationId, period, input.limit],
-        );
-        const held = await client.query<{ estimate: string }>(
-          `UPDATE budgets b SET reserved = b.reserved + p.estimate
+      await pool.query(
+        `INSERT INTO budgets (organization_id, period, limit_amount) VALUES ($1, $2, $3)
+         ON CONFLICT (organization_id, period) DO UPDATE SET limit_amount = EXCLUDED.limit_amount
+         WHERE budgets.limit_amount <> EXCLUDED.limit_amount`,
+        [caller.organizationId, period, input.limit],
+      );
+      // One statement, so the budget row stays locked for one round trip, not five.
+      const held = await pool.query<{ estimate: string }>(
+        `WITH held AS (
+           UPDATE budgets b SET reserved = b.reserved + p.estimate
            FROM (SELECT ($3::int * input_per_mtok + $4::int * output_per_mtok) / 1000000 AS estimate
                  FROM prices WHERE price_book_version = $5 AND model_id = $6) p
            WHERE b.organization_id = $1 AND b.period = $2
              AND b.spent + b.reserved + p.estimate <= b.limit_amount
-           RETURNING p.estimate::text AS estimate`,
-          [
-            caller.organizationId,
-            period,
-            input.inputTokens,
-            input.maxOutputTokens,
-            priceBookVersion,
-            input.modelId,
-          ],
-        );
-        const estimate = held.rows[0]?.estimate;
-        if (estimate === undefined) {
-          await client.query("ROLLBACK");
-          return null;
-        }
-        await client.query(
-          `INSERT INTO reservations (request_id, organization_id, period, application_id,
-             subject_id, provider, model_id, price_book_version, estimate, lease_expires,
-             route_id, decision, task_type, domain, run_id, end_user)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + $10 * interval '1 millisecond',
-             $11, $12, $13, $14, $15, $16)`,
-          [
-            input.requestId,
-            caller.organizationId,
-            period,
-            caller.applicationId,
-            caller.subjectId,
-            input.provider,
-            input.modelId,
-            priceBookVersion,
-            estimate,
-            input.leaseMs,
-            input.route?.id ?? null,
-            input.route?.decision ?? null,
-            input.tags.taskType,
-            input.tags.domain,
-            input.tags.runId,
-            input.endUser,
-          ],
-        );
-        await client.query("COMMIT");
-        return estimate;
-      } catch (err) {
-        await client.query("ROLLBACK");
-        throw err;
-      } finally {
-        client.release();
-      }
+           RETURNING p.estimate)
+         INSERT INTO reservations (request_id, organization_id, period, application_id,
+           subject_id, provider, model_id, price_book_version, estimate, lease_expires,
+           route_id, decision, task_type, domain, run_id, end_user)
+         SELECT $7::text, $1::text, $2::text, $8::text, $9::text, $10::text, $6::text, $5::text,
+           estimate, now() + $11::int * interval '1 millisecond',
+           $12::text, $13::text, $14::text, $15::text, $16::text, $17::boolean
+         FROM held
+         RETURNING estimate::text AS estimate`,
+        [
+          caller.organizationId,
+          period,
+          input.inputTokens,
+          input.maxOutputTokens,
+          priceBookVersion,
+          input.modelId,
+          input.requestId,
+          caller.applicationId,
+          caller.subjectId,
+          input.provider,
+          input.leaseMs,
+          input.route?.id ?? null,
+          input.route?.decision ?? null,
+          input.tags.taskType,
+          input.tags.domain,
+          input.tags.runId,
+          input.endUser,
+        ],
+      );
+      return held.rows[0]?.estimate ?? null;
     },
 
     /**
