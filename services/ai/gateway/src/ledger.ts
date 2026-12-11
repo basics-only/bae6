@@ -201,8 +201,12 @@ export function createLedger(
       );
       await pool.query(
         `DELETE FROM idempotency_keys WHERE ctid IN (
-           SELECT ctid FROM idempotency_keys
-           WHERE created_at < now() - interval '24 hours' LIMIT 1000)`,
+           SELECT k.ctid FROM idempotency_keys k
+           WHERE k.created_at < now() - interval '24 hours'
+              OR (k.response_status IS NULL AND k.created_at < now() - interval '1 minute'
+                  AND NOT EXISTS (SELECT 1 FROM reservations r WHERE r.request_id = k.request_id)
+                  AND NOT EXISTS (SELECT 1 FROM usage_events u WHERE u.request_id = k.request_id))
+           LIMIT 1000)`,
       );
       return result.rows[0]?.n ?? 0;
     },
