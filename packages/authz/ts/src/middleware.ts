@@ -42,25 +42,30 @@ export function tenantGuard(options: {
   includeExecutionContext?: boolean;
   exchange(subjectToken: string): Promise<ExchangedToken>;
 }) {
-  const exchanged = new Map<string, { accessToken: string; until: number }>();
+  const exchanged = new Map<
+    string,
+    Promise<{ accessToken: string; until: number }>
+  >();
 
   async function authzTokenFor(subjectToken: string) {
     const key = createHash("sha256").update(subjectToken).digest("hex");
-    const hit = exchanged.get(key);
+    const pending = exchanged.get(key);
+    // No await before the set below when nothing is cached, so parallel callers share one exchange.
+    const hit = pending && (await pending.catch(() => undefined));
     if (hit && hit.until > Date.now()) return hit.accessToken;
-    const { accessToken, expiresIn } = await options.exchange(subjectToken);
-    const reuseSeconds = Math.min(
-      expiresIn - REUSE_MARGIN_SECONDS,
-      MAX_REUSE_SECONDS,
-    );
+    const fresh = options
+      .exchange(subjectToken)
+      .then(({ accessToken, expiresIn }) => ({
+        accessToken,
+        until:
+          Date.now() +
+          Math.min(expiresIn - REUSE_MARGIN_SECONDS, MAX_REUSE_SECONDS) * 1000,
+      }));
     exchanged.delete(key);
-    exchanged.set(key, {
-      accessToken,
-      until: Date.now() + reuseSeconds * 1000,
-    });
+    exchanged.set(key, fresh);
     if (exchanged.size > MAX_CACHED_TOKENS)
       exchanged.delete(exchanged.keys().next().value as string);
-    return accessToken;
+    return (await fresh).accessToken;
   }
 
   return async (
