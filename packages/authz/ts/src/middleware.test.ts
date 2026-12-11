@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
-import { fastifyHook, nodeMiddleware, tenantGuard } from "./middleware.js";
+import {
+  fastifyHook,
+  fromGuard,
+  nodeMiddleware,
+  tenantGuard,
+} from "./middleware.js";
 
 let authzServer: Server;
 let baseUrl: string;
@@ -199,4 +204,19 @@ test("an exchanged token about to expire is exchanged again on every request", a
   await g("Bearer t1", resource);
   await g("Bearer t1", resource);
   assert.deepEqual(exchanges, ["t1", "t1"]);
+});
+
+test("a token for another audience is refused before authz is asked", async () => {
+  const aud = Buffer.from(JSON.stringify({ aud: "other" })).toString(
+    "base64url",
+  );
+  const decision = await fromGuard("bae6-ai", async () => {
+    throw new Error("guard must not run");
+  })(`Bearer h.${aud}.s`, resource);
+  assert.deepEqual(decision, {
+    allowed: false,
+    status: 401,
+    code: "unauthenticated",
+    message: "A bae6-authn token for bae6-ai is required.",
+  });
 });
