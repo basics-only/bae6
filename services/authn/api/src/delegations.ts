@@ -1,11 +1,15 @@
 import { randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { ACTION, MAX_DELEGATED, RESOURCE } from "./tokens.js";
+import {
+  ACTION,
+  DELEGATION_ID,
+  MAX_DELEGATED,
+  PRINCIPAL_ID,
+  RESOURCE,
+  SLUG,
+  TASK_ID,
+} from "./tokens.js";
 
-const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const TASK_ID = /^[A-Za-z0-9._-]{1,128}$/;
-const PRINCIPAL_ID = /^prn_[0-9a-f]{32}$/;
-const DELEGATION_ID = /^dlg_[0-9a-f]{32}$/;
 const MAX_DEPTH = 8;
 
 export type DelegationErrorCode =

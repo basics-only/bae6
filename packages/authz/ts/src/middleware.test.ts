@@ -200,3 +200,15 @@ test("an exchanged token about to expire is exchanged again on every request", a
   await g("Bearer t1", resource);
   assert.deepEqual(exchanges, ["t1", "t1"]);
 });
+
+test("parallel first requests with one token share a single exchange", async () => {
+  const g = guard();
+  const verdicts = await Promise.all(
+    [1, 2, 3].map(() => g("Bearer t-parallel", resource)),
+  );
+  assert.deepEqual(
+    verdicts.map((v) => v.allowed),
+    [true, true, true],
+  );
+  assert.deepEqual(exchanges, ["t-parallel"]);
+});
