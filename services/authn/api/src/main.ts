@@ -24,7 +24,7 @@ import type { ConnectionPolicy } from "./principals.js";
 import { createAuthnApi } from "./server.js";
 import { MAX_SESSION_TTL_SECONDS } from "./sessions.js";
 import { createTokenRoutes } from "./token-routes.js";
-import { ACTION } from "./tokens.js";
+import { ACTION, SLUG } from "./tokens.js";
 
 const env = process.env;
 const log = (e: Record<string, unknown>) => console.log(JSON.stringify(e));
@@ -68,7 +68,6 @@ const sessionTtlSeconds = int(
 );
 const HOST =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:(?!443$)[1-9][0-9]{0,4})?$/;
-const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const ADMIN_CLIENTS = [PLACEMENT_CLIENT, DELEGATION_ADMIN_CLIENT];
 const tenantsByHost = new Map(
   required("BAE6_AUTHN_TENANT_HOSTS")

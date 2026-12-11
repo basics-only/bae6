@@ -11,13 +11,13 @@ import {
 
 export const TOKEN_TYPE = "bae6+jwt";
 
-const PRINCIPAL_ID = /^prn_[0-9a-f]{32}$/;
-const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+export const PRINCIPAL_ID = /^prn_[0-9a-f]{32}$/;
+export const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const SESSION_ID = /^ses_[0-9a-f]{32}$/;
 const TRACE_ID = /^[0-9a-f]{32}$/;
-const TASK_ID = /^[A-Za-z0-9._-]{1,128}$/;
-const DELEGATION_ID = /^dlg_[0-9a-f]{32}$/;
+export const TASK_ID = /^[A-Za-z0-9._-]{1,128}$/;
+export const DELEGATION_ID = /^dlg_[0-9a-f]{32}$/;
 const JTI = /^[A-Za-z0-9_-]{16,64}$/;
 export const RESOURCE =
   /^(application|api|model|agent|prompt|mcp_server|tool|dataset|document|service):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
