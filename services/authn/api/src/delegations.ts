@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { ACTION, MAX_DELEGATED, RESOURCE } from "./tokens.js";
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -119,6 +119,24 @@ interface ParentRow {
   expires_at: Date;
 }
 
+async function lockChain(
+  client: PoolClient,
+  tenantId: string,
+  id: string,
+): Promise<void> {
+  await client.query(
+    `WITH RECURSIVE up AS (
+       SELECT id, parent_id FROM delegations WHERE tenant_id = $1 AND id = $2
+       UNION ALL
+       SELECT d.id, d.parent_id FROM delegations d JOIN up u ON d.id = u.parent_id
+        WHERE d.tenant_id = $1
+     )
+     SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || coalesce(
+       (SELECT id FROM up WHERE parent_id IS NULL), $2), 0))`,
+    [tenantId, id],
+  );
+}
+
 export async function createDelegation(
   db: Pool,
   limits: DelegationLimits,
@@ -130,10 +148,8 @@ export async function createDelegation(
   let broken = false;
   try {
     await client.query("BEGIN");
-    await client.query(
-      "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-      [`delegations:${input.tenantId}`],
-    );
+    if (input.parentDelegationId !== undefined)
+      await lockChain(client, input.tenantId, input.parentDelegationId);
     let depth = 1;
     if (input.parentDelegationId !== undefined) {
       const { rows } = await client.query<ParentRow>(
@@ -233,10 +249,7 @@ export async function revokeDelegation(
   let broken = false;
   try {
     await client.query("BEGIN");
-    await client.query(
-      "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-      [`delegations:${tenantId}`],
-    );
+    await lockChain(client, tenantId, id);
     const { rows } = await client.query<{ found: boolean; revoked: number }>(
       `WITH RECURSIVE root AS (
          SELECT id FROM delegations
