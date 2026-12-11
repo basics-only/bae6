@@ -5,6 +5,7 @@ import type pg from "pg";
 import { migratedTestDatabase } from "./db/test-database.js";
 import {
   activeSigner,
+  dropKeyCache,
   KeyError,
   localSigner,
   promoteNextKey,
@@ -245,6 +246,24 @@ test(
     await assert.rejects(revokeKey(db, keyA.kid), /already revoked/);
     await assert.rejects(registerKey(db, keyA), /already revoked/);
     await assert.rejects(syncKeys(db, both, keyA.kid), /is revoked/);
+  },
+);
+
+test(
+  "published keys come from memory until a key changes in this process",
+  { skip },
+  async () => {
+    await db.query("TRUNCATE signing_keys");
+    const keyA = p256();
+    await syncKeys(db, new Map([[keyA.kid, keyA]]), keyA.kid);
+    const kids = async () => (await publishedKeys(db)).map((k) => k.kid);
+    assert.deepEqual(await kids(), [keyA.kid]);
+
+    await db.query("UPDATE signing_keys SET status = 'revoked'");
+    assert.deepEqual(await kids(), [keyA.kid]);
+
+    dropKeyCache(db);
+    assert.deepEqual(await kids(), []);
   },
 );
 
