@@ -361,3 +361,33 @@ test(
     assert.notEqual(await revokedAt(child), null);
   },
 );
+
+test(
+  "a delegation created while its ancestor is revoked never stays live",
+  { skip },
+  async () => {
+    for (let i = 0; i < 10; i++) {
+      const task = `task-race-${i}`;
+      const { id: root } = await create({ taskId: task });
+      const { id: mid } = await create({
+        taskId: task,
+        createdByPrincipalId: AGENT,
+        parentDelegationId: root,
+        actorPrincipalId: AGENT2,
+        expiresAt: soon,
+      });
+      const [, child] = await Promise.allSettled([
+        revokeDelegation(db, "acme", root, ALICE),
+        create({
+          taskId: task,
+          createdByPrincipalId: AGENT2,
+          parentDelegationId: mid,
+          actorPrincipalId: AGENT,
+          expiresAt: soon,
+        }),
+      ]);
+      if (child.status !== "fulfilled") continue;
+      assert.notEqual(await revokedAt(child.value.id), null);
+    }
+  },
+);
