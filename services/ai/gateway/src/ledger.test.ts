@@ -247,6 +247,54 @@ test(
 );
 
 test(
+  "the reconciler frees the key of a request that never reached the provider, but not one that may have been billed",
+  { skip },
+  async () => {
+    const c = caller();
+    const rid = () => `led_${randomUUID()}`;
+    const crashed = rid();
+    const lapsed = rid();
+    const running = rid();
+    await ledger.claim(c, "crashed-01", "h", crashed);
+    await ledger.claim(c, "lapsed-01", "h", lapsed);
+    await ledger.claim(c, "running-01", "h", running);
+    for (const [id, leaseMs] of [
+      [lapsed, -1000],
+      [running, 60_000],
+    ] as const)
+      await ledger.reserve({
+        requestId: id,
+        caller: c,
+        limit: "5",
+        provider: "bedrock",
+        modelId: "m",
+        inputTokens: 1,
+        maxOutputTokens: 0,
+        leaseMs,
+        tags: untagged,
+        endUser: false,
+      });
+    await pool.query(
+      "UPDATE idempotency_keys SET created_at = now() - interval '2 minutes' WHERE organization_id = $1",
+      [c.organizationId],
+    );
+    await ledger.reconcile();
+    assert.equal(
+      (await ledger.claim(c, "crashed-01", "h", rid())).state,
+      "new",
+    );
+    assert.equal(
+      (await ledger.claim(c, "lapsed-01", "h", rid())).state,
+      "in_progress",
+    );
+    assert.equal(
+      (await ledger.claim(c, "running-01", "h", rid())).state,
+      "in_progress",
+    );
+  },
+);
+
+test(
   "a changed price under the same version is refused",
   { skip },
   async () => {
