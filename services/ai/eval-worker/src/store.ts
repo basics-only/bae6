@@ -118,6 +118,7 @@ export function createStore(pool: pg.Pool) {
       maxUnfinished: number,
     ): Promise<{ run: EvalRun; replayed: boolean }> {
       const client = await pool.connect();
+      let broken = false;
       try {
         await client.query("BEGIN");
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
@@ -169,10 +170,12 @@ export function createStore(pool: pg.Pool) {
         await client.query("COMMIT");
         return { run: toRun(inserted.rows[0] as Row), replayed: false };
       } catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
+        await client.query("ROLLBACK").catch(() => {
+          broken = true;
+        });
         throw err;
       } finally {
-        client.release();
+        client.release(broken);
       }
     },
 

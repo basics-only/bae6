@@ -98,6 +98,7 @@ export function createStore(pool: pg.Pool) {
       maxUnfinished: number,
     ): Promise<{ run: AgentRun; replayed: boolean }> {
       const client = await pool.connect();
+      let broken = false;
       try {
         await client.query("BEGIN");
         // Serializes this organization's submits so the queue bound and the key claim cannot race.
@@ -149,10 +150,12 @@ export function createStore(pool: pg.Pool) {
         await client.query("COMMIT");
         return { run: toRun(inserted.rows[0] as Row), replayed: false };
       } catch (err) {
-        await client.query("ROLLBACK").catch(() => {});
+        await client.query("ROLLBACK").catch(() => {
+          broken = true;
+        });
         throw err;
       } finally {
-        client.release();
+        client.release(broken);
       }
     },
 
