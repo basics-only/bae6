@@ -16,6 +16,7 @@ import {
   parseTokenTargets,
 } from "./exchange.js";
 import {
+  dropKeyCache,
   KeyError,
   localSigner,
   promoteNextKey,
@@ -636,6 +637,7 @@ test(
     assert.ok(await verifyToken(db, signedByB.token, opts));
 
     await backdate(keyA.kid, "retired_at");
+    dropKeyCache(db);
     assert.deepEqual(
       (await publishedKeys(db)).map((k) => k.kid),
       [keyB.kid],

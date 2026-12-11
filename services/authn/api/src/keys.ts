@@ -12,6 +12,7 @@ export const TOKEN_TTL_SECONDS = 300;
 export const CLOCK_SKEW_SECONDS = 60;
 export const JWKS_MAX_AGE_SECONDS = 300;
 export const MAX_PUBLISHED_KEYS = 10;
+const KEY_CACHE_MS = 5_000;
 const ABANDONED_NEXT_SECONDS = 2 * (JWKS_MAX_AGE_SECONDS + CLOCK_SKEW_SECONDS);
 
 export type SigningAlg = "ES256" | "EdDSA";
@@ -115,6 +116,13 @@ export async function kmsSigner(client: KmsClient): Promise<Signer> {
   };
 }
 
+const keyCache = new WeakMap<
+  Pool,
+  { at: number; keys: Promise<PublicJwk[]> }
+>();
+
+export const dropKeyCache = (db: Pool) => keyCache.delete(db);
+
 export async function registerKey(db: Pool, signer: Signer): Promise<void> {
   if ("d" in signer.publicJwk) throw new KeyError("public JWK carries d");
   try {
@@ -128,6 +136,7 @@ export async function registerKey(db: Pool, signer: Signer): Promise<void> {
     );
     if (rows[0]?.status !== "next")
       throw new KeyError(`key ${signer.kid} is already ${rows[0]?.status}`);
+    keyCache.delete(db);
   } catch (err) {
     if ((err as { code?: string }).code === "23505")
       throw new KeyError("another next key is already published", {
@@ -163,6 +172,7 @@ export async function promoteNextKey(
       [next.kid],
     );
     await client.query("COMMIT");
+    keyCache.delete(db);
     return next.kid;
   } catch (err) {
     await client.query("ROLLBACK").catch((rollbackErr: Error) => {
@@ -210,6 +220,7 @@ export async function revokeKey(db: Pool, kid: string): Promise<void> {
         [successor],
       );
     await client.query("COMMIT");
+    keyCache.delete(db);
   } catch (err) {
     await client.query("ROLLBACK").catch((rollbackErr: Error) => {
       broken = rollbackErr;
@@ -227,6 +238,7 @@ export async function unretireKey(db: Pool, kid: string): Promise<void> {
         WHERE kid = $1 AND status = 'retired'`,
       [kid],
     );
+    keyCache.delete(db);
     if (rowCount !== 1) {
       const { rows } = await db.query<{ status: string }>(
         "SELECT status FROM signing_keys WHERE kid = $1",
@@ -278,6 +290,7 @@ export async function syncKeys(
   await promoteNextKey(db, new Map([[activeKid, wanted]])).catch((err) => {
     if (!(err instanceof KeyError)) throw err;
   });
+  keyCache.delete(db);
   const { rows } = await db.query<{ kid: string; status: string }>(
     "SELECT kid, status FROM signing_keys WHERE kid = ANY($1)",
     [kids],
@@ -295,7 +308,7 @@ export async function syncKeys(
   );
 }
 
-export async function publishedKeys(db: Pool): Promise<PublicJwk[]> {
+async function queryPublishedKeys(db: Pool): Promise<PublicJwk[]> {
   const { rows } = await db.query<{ public_jwk: PublicJwk }>(
     `SELECT public_jwk FROM signing_keys
       WHERE status NOT IN ('retired', 'revoked')
@@ -304,6 +317,17 @@ export async function publishedKeys(db: Pool): Promise<PublicJwk[]> {
     [TOKEN_TTL_SECONDS + CLOCK_SKEW_SECONDS, MAX_PUBLISHED_KEYS],
   );
   return rows.map((r) => r.public_jwk);
+}
+
+export function publishedKeys(db: Pool): Promise<PublicJwk[]> {
+  const hit = keyCache.get(db);
+  if (hit && Date.now() - hit.at < KEY_CACHE_MS) return hit.keys;
+  const entry = { at: Date.now(), keys: queryPublishedKeys(db) };
+  keyCache.set(db, entry);
+  entry.keys.catch(() => {
+    if (keyCache.get(db) === entry) keyCache.delete(db);
+  });
+  return entry.keys;
 }
 
 export async function activeSigner(
