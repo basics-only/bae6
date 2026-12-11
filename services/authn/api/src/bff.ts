@@ -35,7 +35,7 @@ import {
   revokeSession,
   SESSION_COOKIE,
 } from "./sessions.js";
-import { TokenError, verifyToken } from "./tokens.js";
+import { SLUG, TokenError, verifyToken } from "./tokens.js";
 
 export const LOGIN_COOKIE_PREFIX = "__Host-bae6-login-";
 export const CSRF_COOKIE = "__Host-bae6-csrf";
@@ -43,7 +43,6 @@ export const AUTHN_AUDIENCE = "bae6-authn";
 const LOGIN_TTL_SECONDS = 600;
 const MAX_PROVIDERS = 50;
 const BEARER = /^bearer ([A-Za-z0-9_.-]{1,8192})$/i;
-const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const RETURN_TO = /^\/(?!\/)[A-Za-z0-9._~!$&'()*+,;=:@/?-]{0,1023}$/;
 const OPAQUE = /^[A-Za-z0-9_-]{1,128}$/;
 const ROUTE = /^\/auth\/(login|callback)\/([^/]+)$/;
