@@ -233,3 +233,22 @@ test(
     assert.deepEqual([done?.status, done?.stop], ["finished", "aborted"]);
   },
 );
+
+test("a failed rollback discards the connection and keeps the original error", async () => {
+  const released: unknown[] = [];
+  const client = {
+    query: async (sql: string) => {
+      if (sql === "BEGIN") return { rows: [] };
+      throw new Error(sql === "ROLLBACK" ? "connection lost" : "boom");
+    },
+    release: (broken?: boolean) => released.push(broken),
+  };
+  const broken = createStore({
+    connect: async () => client,
+  } as unknown as pg.Pool);
+  await assert.rejects(
+    broken.create(who("org-x"), run, undefined, "h", 10),
+    /boom/,
+  );
+  assert.deepEqual(released, [true]);
+});

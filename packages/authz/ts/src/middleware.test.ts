@@ -220,3 +220,15 @@ test("a token for another audience is refused before authz is asked", async () =
     message: "A bae6-authn token for bae6-ai is required.",
   });
 });
+
+test("parallel first requests with one token share a single exchange", async () => {
+  const g = guard();
+  const verdicts = await Promise.all(
+    [1, 2, 3].map(() => g("Bearer t-parallel", resource)),
+  );
+  assert.deepEqual(
+    verdicts.map((v) => v.allowed),
+    [true, true, true],
+  );
+  assert.deepEqual(exchanges, ["t-parallel"]);
+});
